@@ -492,6 +492,14 @@ impl Board {
         self.piece_at(sq).map(|p| p.color)
     }
 
+    /// Is `mv` an en passant capture? A sideways pawn move to an empty
+    /// square (a pawn can only change files by capturing).
+    pub fn is_en_passant(&self, mv: Move) -> bool {
+        matches!(self.piece_at(mv.from), Some(Piece { kind: PieceType::Pawn, .. }))
+            && mv.from.file() != mv.to.file()
+            && self.piece_at(mv.to).is_none()
+    }
+
     /// An independent copy of this position.
     ///
     /// Implemented as a FEN round-trip: piece placement, side to move,

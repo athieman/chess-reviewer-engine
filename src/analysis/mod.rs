@@ -3,5 +3,7 @@
 
 pub mod book;
 pub mod classification;
+pub mod explainer;
 pub mod material;
 pub mod pgn;
+pub mod tactics;
