@@ -7,4 +7,5 @@ pub mod explainer;
 pub mod material;
 pub mod pgn;
 pub mod pipeline;
+pub mod position_cache;
 pub mod tactics;
