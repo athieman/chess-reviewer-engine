@@ -790,6 +790,38 @@ mod tests {
     }
 
     #[test]
+    fn sparse_endgame_scores_stay_on_a_meaningful_scale() {
+        // Regression: SF19 formats near-win internal scores through a
+        // material-scaled transform that can emit absurd "centipawn"
+        // values in material-sparse positions (observed +9165cp here).
+        // The shim clamps non-mate scores to ±3000 so the cp-loss
+        // classification bands stay meaningful. This position's search is
+        // chaotic (draw / crush / mate-in-21 all surface across runs),
+        // so assert the scale invariant, not a specific score.
+        let fen = "8/5k2/6p1/8/8/8/5PPP/6K1 w - - 0 1";
+        let e = ChessEngine::new();
+        e.set_fen(fen).unwrap();
+        for _ in 0..4 {
+            let result = e
+                .analyze(SearchLimits {
+                    depth: 0,
+                    movetime_ms: 500,
+                    soft_nodes: 0,
+                    hard_nodes: 0,
+                })
+                .unwrap();
+            if result.mate != 0 {
+                continue; // a genuine mate report is fine
+            }
+            assert!(
+                result.score.abs() <= 3000,
+                "score {} escaped the clamp in a sparse endgame",
+                result.score
+            );
+        }
+    }
+
+    #[test]
     fn depth_limit_completes_at_requested_depth() {
         let e = startpos_engine();
         let result = e

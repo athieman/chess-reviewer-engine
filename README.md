@@ -1,5 +1,7 @@
 # chess-analyzer-engine
 
+[![CI](https://github.com/athieman/chess-analyzer-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/athieman/chess-analyzer-engine/actions/workflows/ci.yml)
+
 Chess analysis engine for the Chess Analyzer iOS app. **Stockfish 19** is the
 single chess authority — search, move generation, legality, attacks, and game
 status — reached through a small C shim over Stockfish's internal C++ API.
@@ -65,3 +67,10 @@ dylib path. Set `PERFT_DEEP=1` for the depth-5 perft sweep.
   from the board and search APIs deadlocks).
 - Stockfish's internal C++ API is undocumented and unstable; the shim is
   pinned to `sf_19` and re-validated (perft + test suite) on every upgrade.
+- Stockfish 19 formats non-decisive scores through a material-dependent
+  transform (`UCIEngine::to_cp`), which can emit absurd "centipawn" values
+  in material-sparse positions (observed +9165cp in a five-pawn endgame,
+  where the true standing was roughly a pawn). The shim clamps non-mate
+  scores to ±3000cp in `extract()` so downstream centipawn-loss maths
+  (classification bands, accuracy) stays meaningful. A regression test
+  covers the scale invariant.

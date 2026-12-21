@@ -13,6 +13,7 @@
 #include "search.h"
 #include "types.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -49,7 +50,17 @@ void extract(const Score& s, SFSearchResult& out) {
         } else if constexpr (std::is_same_v<T, Score::Tablebase>) {
             out.score_cp = (sc.win ? 20000 : -20000) - sc.plies;
         } else {
-            out.score_cp = sc.value;
+            // Stockfish 19 formats non-decisive scores through a material-
+            // scaled transform (UCIEngine::to_cp). In material-sparse
+            // positions the scale factor shrinks and a near-win internal
+            // score can format as an absurd "centipawn" value — observed
+            // +9165cp in a 5-pawn endgame where the true standing was
+            // roughly a pawn. Those values poison the centipawn-loss
+            // classification bands downstream, so clamp to a range where
+            // cp-loss maths stays meaningful (a queen up is ~+1000cp; a
+            // genuine crush is reported as mate through the Mate branch).
+            constexpr int CLAMP_CP = 3000;
+            out.score_cp = std::clamp(sc.value, -CLAMP_CP, CLAMP_CP);
         }
     });
 }

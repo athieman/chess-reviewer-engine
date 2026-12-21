@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Rust tests (host dylibs + engine suite)
+    runs-on: macos-14
+    env:
+      # build.rs and shim/build_dylibs.sh both look for the Stockfish tree
+      # here; CI checks it out as a sibling of the engine repo.
+      SF_SRC: ${{ github.workspace }}/stockfish-19
+      SF_NET: ${{ github.workspace }}/stockfish-19/src/nn-1a298aa575a0.nnue
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: chess-analyzer-engine
+
+      - uses: actions/checkout@v4
+        with:
+          repository: official-stockfish/Stockfish
+          # The exact tree the shim is pinned to (tag "Stockfish 19").
+          ref: edb0d9db6731067ec50ce619ff372b463bc4dd5d
+          path: stockfish-19
+
+      - name: Download the pinned NNUE network
+        run: |
+          curl -fsSL -o "$SF_NET" \
+            https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo and shim objects
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            chess-analyzer-engine/target
+            chess-analyzer-engine/shim/build
+          key: >-
+            ${{ runner.os }}-engine-${{ hashFiles('chess-analyzer-engine/Cargo.lock') }}
+            -sf-${{ github.sha }}
+            -${{ hashFiles('chess-analyzer-engine/shim/**') }}
+          restore-keys: |
+            ${{ runner.os }}-engine-${{ hashFiles('chess-analyzer-engine/Cargo.lock') }}
+            -sf-${{ github.sha }}-
+            ${{ runner.os }}-engine-
+
+      - name: Build Stockfish shim dylibs
+        run: sh shim/build_dylibs.sh
+        working-directory: chess-analyzer-engine
+
+      - name: cargo test
+        run: cargo test
+        working-directory: chess-analyzer-engine
