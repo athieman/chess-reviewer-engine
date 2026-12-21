@@ -36,9 +36,24 @@ use crate::san::legal_moves_with_san;
 use std::ffi::c_void;
 use std::fmt;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub use crate::analysis::pipeline::ReplayResult;
+
+/// The single Stockfish engine shared by every [`analyze_game`] call. Created
+/// on first use and kept for the process lifetime; the mutex serialises access
+/// (batches run sequentially, but this is safe even if they ever overlap).
+static SHARED_SEARCH: OnceLock<Mutex<SearchBackend>> = OnceLock::new();
+
+fn shared_search() -> Result<MutexGuard<'static, SearchBackend>, AnalysisError> {
+    let mutex = SHARED_SEARCH.get_or_init(|| {
+        match SearchBackend::new(16, 0) {
+            Some(backend) => Mutex::new(backend),
+            None => panic!("engine initialization failed: NNUE network unavailable"),
+        }
+    });
+    Ok(mutex.lock().unwrap_or_else(|e| e.into_inner()))
+}
 
 /// A legal move with both notations.
 #[derive(Debug, uniffi::Record)]
@@ -645,10 +660,14 @@ pub fn analyze_game(
     // where the engine starts working.
     let position_evals_needed = positions_needing_evaluations(&analyzed, &replay.fens);
 
-    // A private engine instance: analysis must not disturb any client engine
-    // state, and positions are independent of each other.
-    let search = SearchBackend::new(16, 0)
-        .ok_or_else(|| AnalysisError::ReplayFailed("engine initialization failed".into()))?;
+    // One engine shared across the whole batch. Constructing a Stockfish
+    // engine reloads the ~98MB NNUE net and its shared-memory replica, so
+    // building one per game was both slow and, on a long batch, fatal: a
+    // 100-game run hung loading the net for game 64 as the create/destroy
+    // cycling exhausted shared memory. Reusing a single engine loads the net
+    // once, and the transposition table even warms up across games that
+    // share openings.
+    let search = shared_search()?;
     // Search each position on the device's high-performance cores only
     // (efficiency cores would lag the shared search), at least 2 threads,
     // capped at 4 to bound battery and thermal cost on phones.
