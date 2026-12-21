@@ -16,11 +16,11 @@ jobs:
       SF_SRC: ${{ github.workspace }}/stockfish-19
       SF_NET: ${{ github.workspace }}/stockfish-19/src/nn-1a298aa575a0.nnue
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: chess-analyzer-engine
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: official-stockfish/Stockfish
           # The exact tree the shim is pinned to (tag "Stockfish 19").
@@ -35,7 +35,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo and shim objects
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry

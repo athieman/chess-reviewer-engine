@@ -84,15 +84,18 @@ build_dylib host_base "$OUT" base \
 # iOS slices for app packaging. Same flag sets as the host, with the iOS SDK.
 # The dotprod build would SIGILL on pre-A13 devices, which is exactly why the
 # Rust layer picks between them at runtime.
+# SKIP_IOS_DEV=1 skips the device pair (simulator-only CI builds).
 if command -v xcrun >/dev/null 2>&1; then
     SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
     DEV_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-    build_dylib ios_dev_dp   "$OUT/ios_dev" dp \
-        -DUSE_NEON=8 -DUSE_NEON_DOTPROD -DUSE_POPCNT -march=armv8.2-a+dotprod -target arm64-apple-ios16.0 -isysroot "$DEV_SDK" \
-        -- -target arm64-apple-ios16.0 -isysroot "$DEV_SDK"
-    build_dylib ios_dev_base "$OUT/ios_dev" base \
-        -DUSE_NEON=8 -DUSE_POPCNT -target arm64-apple-ios16.0 -isysroot "$DEV_SDK" \
-        -- -target arm64-apple-ios16.0 -isysroot "$DEV_SDK"
+    if [ "${SKIP_IOS_DEV:-0}" != "1" ]; then
+        build_dylib ios_dev_dp   "$OUT/ios_dev" dp \
+            -DUSE_NEON=8 -DUSE_NEON_DOTPROD -DUSE_POPCNT -march=armv8.2-a+dotprod -target arm64-apple-ios16.0 -isysroot "$DEV_SDK" \
+            -- -target arm64-apple-ios16.0 -isysroot "$DEV_SDK"
+        build_dylib ios_dev_base "$OUT/ios_dev" base \
+            -DUSE_NEON=8 -DUSE_POPCNT -target arm64-apple-ios16.0 -isysroot "$DEV_SDK" \
+            -- -target arm64-apple-ios16.0 -isysroot "$DEV_SDK"
+    fi
     build_dylib ios_sim_dp   "$OUT/ios_sim" dp \
         -DUSE_NEON=8 -DUSE_NEON_DOTPROD -DUSE_POPCNT -march=armv8.2-a+dotprod -target arm64-apple-ios16.0-simulator -isysroot "$SIM_SDK" \
         -- -target arm64-apple-ios16.0-simulator -isysroot "$SIM_SDK"
@@ -103,4 +106,4 @@ else
     echo "xcrun not found; skipping iOS dylib slices" >&2
 fi
 
-ls -la "$OUT"/libstockfish_*.dylib "$OUT"/ios_dev/*.dylib "$OUT"/ios_sim/*.dylib 2>/dev/null
+ls -la "$OUT"/libstockfish_*.dylib "$OUT"/ios_dev/*.dylib "$OUT"/ios_sim/*.dylib 2>/dev/null || true

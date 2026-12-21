@@ -14,6 +14,10 @@ set -e
 # Host RUSTFLAGS (e.g. -C target-cpu=native) must not leak into iOS
 # cross-compilation; the fork's Makefile clears them the same way.
 export RUSTFLAGS=
+# CI builds ship to simulators only: SKIP_IOS_DEV=1 skips the device
+# Stockfish dylib pair and the aarch64-apple-ios Rust build, producing a
+# simulator-only xcframework a few minutes faster.
+SKIP_IOS_DEV="${SKIP_IOS_DEV:-0}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 
@@ -21,24 +25,33 @@ echo "==> Building Stockfish dylibs (host + iOS slices)…"
 sh shim/build_dylibs.sh >/dev/null
 
 echo "==> Cross-compiling the Rust library for iOS…"
-cargo build --release --target aarch64-apple-ios --lib
-cargo build --release --target aarch64-apple-ios-sim --lib
+if [ "$SKIP_IOS_DEV" = "1" ]; then
+    cargo build --release --target aarch64-apple-ios-sim --lib
+else
+    cargo build --release --target aarch64-apple-ios --lib
+    cargo build --release --target aarch64-apple-ios-sim --lib
+fi
 
 XCFW="$REPO/target/ios/ChessAnalyzerEngine.xcframework"
 rm -rf "$XCFW"
-mkdir -p "$XCFW/ios-arm64" "$XCFW/ios-arm64-simulator"
+mkdir -p "$XCFW/ios-arm64-simulator"
 
 echo "==> Assembling $XCFW…"
-cp target/aarch64-apple-ios/release/libchess_analyzer_engine.a \
-   "$XCFW/ios-arm64/"
-cp shim/build/ios_dev/libstockfish_dp.dylib \
-   shim/build/ios_dev/libstockfish_base.dylib \
-   "$XCFW/ios-arm64/"
+if [ "$SKIP_IOS_DEV" != "1" ]; then
+    mkdir -p "$XCFW/ios-arm64"
+    cp target/aarch64-apple-ios/release/libchess_analyzer_engine.a \
+       "$XCFW/ios-arm64/"
+    cp shim/build/ios_dev/libstockfish_dp.dylib \
+       shim/build/ios_dev/libstockfish_base.dylib \
+       "$XCFW/ios-arm64/"
+fi
 cp target/aarch64-apple-ios-sim/release/libchess_analyzer_engine.a \
    "$XCFW/ios-arm64-simulator/"
 cp shim/build/ios_sim/libstockfish_dp.dylib \
    shim/build/ios_sim/libstockfish_base.dylib \
    "$XCFW/ios-arm64-simulator/"
+
+if [ "$SKIP_IOS_DEV" = "1" ]; then PLIST_DEVICE=""; else PLIST_DEVICE=1; fi
 
 cat > "$XCFW/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -47,6 +60,10 @@ cat > "$XCFW/Info.plist" <<'PLIST'
 <dict>
 	<key>AvailableLibraries</key>
 	<array>
+PLIST
+# The device library entry is appended only for full (device+sim) builds.
+if [ -n "$PLIST_DEVICE" ]; then
+cat >> "$XCFW/Info.plist" <<'PLIST_DEVICE_ENTRY'
 		<dict>
 			<key>LibraryIdentifier</key>
 			<string>ios-arm64</string>
@@ -59,6 +76,10 @@ cat > "$XCFW/Info.plist" <<'PLIST'
 			<key>SupportedPlatform</key>
 			<string>ios</string>
 		</dict>
+PLIST_DEVICE_ENTRY
+fi
+
+cat >> "$XCFW/Info.plist" <<'PLIST'
 		<dict>
 			<key>LibraryIdentifier</key>
 			<string>ios-arm64-simulator</string>
@@ -97,5 +118,6 @@ cargo run --release --features bindgen-tool --bin chess-analyzer-uniffi-bindgen 
 
 echo ""
 echo "Done:"
-ls -la "$XCFW/ios-arm64" "$XCFW/ios-arm64-simulator"
+ls -la "$XCFW/ios-arm64" 2>/dev/null || true
+ls -la "$XCFW/ios-arm64-simulator"
 ls -la target/ios/swift
