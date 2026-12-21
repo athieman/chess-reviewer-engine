@@ -13,15 +13,23 @@ pinned to tag `sf_19`.
 ## Layout
 
 - `shim/sf_shim.{h,cpp}` — C API over Stockfish: search (`sf_create` /
-  `sf_search`) and board (`sf_board_*`: FEN, pieces, legal moves, make/undo,
-  attackers, check/mate/stalemate).
+  `sf_search_limits`) and board (`sf_board_*`: FEN, pieces, legal moves,
+  make/undo, attackers, SEE, check/mate/stalemate).
 - `shim/build.sh` — compiles Stockfish + shim into static libs for host and
-  iOS (simulator + device). Stockfish's Makefile is desktop-only, so sources
-  are compiled directly with clang++ per slice.
-- `shim/build_dylibs.sh` — dotprod / baseline-NEON dylib pair for the
-  runtime-CPU-dispatch option.
+  iOS (used by the C test harnesses). Stockfish's Makefile is desktop-only,
+  so sources are compiled directly with clang++ per slice.
+- `shim/build_dylibs.sh` — builds the **dotprod / baseline-NEON dylib pair**
+  the Rust layer loads at runtime.
+- `src/shim_api.rs` — runtime dispatch: `dlopen`s the dylib matching the CPU
+  (`is_aarch64_feature_detected!("dotprod")` → dp, else base) and resolves
+  every entry point through a function table. Stockfish is never statically
+  linked, so one app binary runs on every device and picks the fast path
+  automatically.
 - `src/board.rs` — safe Rust wrapper with the engine's own types.
-- `src/ffi.rs` — raw shim bindings.
+- `src/board_ffi.rs` / `src/engine.rs` — entry points via the dispatch table.
+- `src/ffi.rs` — the UniFFI surface for native apps.
+- `src/analysis/` — classification, book, PGN, explainer, tactics, pipeline,
+  position cache.
 
 ## Building
 
@@ -29,25 +37,31 @@ Requires a Stockfish source checkout (clone of official-stockfish/Stockfish
 at tag `sf_19`, network downloaded with its `scripts/net.sh`):
 
 ```sh
-export SF_SRC=~/Developer/stockfish-19     # default: ../stockfish-19
-sh shim/build.sh                            # host + iOS static libs
-cargo test                                   # links shim/build/libsf_host_arm64.a
+export SF_SRC=~/Developer/stockfish-19     # default: ../../stockfish-19
+shim/build_dylibs.sh                        # host dylibs (dp + base)
+cargo test                                  # dlopens the dylibs at runtime
 ```
 
-`SF_SHIM_LIB` overrides which static lib `cargo` links (useful for CI or
-pointing at a differently-named slice).
+- `SF_DYLIB_DIR` overrides where the dylibs are looked for at compile time;
+  `CAE_SF_DYLIB_DIR` overrides it at runtime (the iOS app points this at its
+  bundle's framework directory).
+- `SF_NET` / `SF_SRC` locate the NNUE network, which is embedded into the
+  library at compile time and extracted once per install.
 
 ## Testing
 
-`shim/sf_board_test.c` validates the shim directly (run it against
-`libsf_host_arm64.a`); the Rust tests port the same expectations and include
-canonical perft values (startpos and Kiwipete). Set `PERFT_DEEP=1` for the
-119M-node perft(6).
+`shim/sf_board_test.c` validates the shim directly against a static build;
+the Rust tests (`cargo test`) plus `tests/corpus.rs` (canonical perft sweep
+over 126 positions, engine sanity, end-to-end `analyze_game`) exercise the
+dylib path. Set `PERFT_DEEP=1` for the depth-5 perft sweep.
 
 ## Notes
 
 - Stockfish records the FEN en-passant square only when an ep capture is
   actually legal, and rejects illegitimate positions (e.g. side giving check
   while to move). Both behaviors are load-bearing, not bugs.
+- `Position::init()` must run exactly once process-wide: the shim gates all
+  initialization through a single shared `call_once` (running it concurrently
+  from the board and search APIs deadlocks).
 - Stockfish's internal C++ API is undocumented and unstable; the shim is
   pinned to `sf_19` and re-validated (perft + test suite) on every upgrade.

@@ -1,66 +1,50 @@
-//! Links the Stockfish C shim static library and locates the NNUE network.
+//! Build configuration: locates the NNUE network (embedded at compile time)
+//! and the Stockfish shim dylib directory (loaded at runtime by
+//! src/shim_api.rs — Stockfish is never statically linked).
 //!
-//! The shim (shim/sf_shim.{h,cpp}, vendored into this repo) is built by
-//! shim/build.sh against a Stockfish source checkout; Stockfish's own
-//! Makefile is desktop-only, so build.sh compiles its sources directly.
+//! - `SF_NET` (or the first `nn-*.nnue` under `$SF_SRC/src`, default
+//!   `../../stockfish-19`) points at the NNUE network.
+//! - `SF_DYLIB_DIR` (default `shim/build`) points at the directory holding
+//!   `libstockfish_dp.dylib` / `libstockfish_base.dylib`, built by
+//!   `shim/build_dylibs.sh` from a Stockfish source checkout.
 //!
-//! SF_SHIM_LIB points at the prebuilt static lib for the host triple, e.g.
-//!   SF_SHIM_LIB=shim/build/libsf_host_arm64.a
-//! iOS/xcframework packaging supplies its own slice via the same knob.
-//!
-//! SF_NET (or the first nn-*.nnue under $SF_SRC/src) points at the NNUE
-//! network, which is embedded into the library at compile time — the app
-//! creates engines with no arguments, exactly like the engine it replaces.
+//! At runtime, `CAE_SF_DYLIB_DIR` overrides the dylib directory (the iOS app
+//! points it at its bundle's framework directory).
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=SF_SHIM_LIB");
     println!("cargo:rerun-if-env-changed=SF_SRC");
     println!("cargo:rerun-if-env-changed=SF_NET");
+    println!("cargo:rerun-if-env-changed=SF_DYLIB_DIR");
 
     let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
-    let default_lib = format!("{}/shim/build/libsf_host_arm64.a", manifest);
-    let lib = env::var("SF_SHIM_LIB").unwrap_or(default_lib);
-    let lib_path = Path::new(&lib);
 
-    if !lib_path.exists() {
+    // --- Shim dylib directory (runtime dlopen target) ---
+    let dylib_dir = env::var("SF_DYLIB_DIR")
+        .unwrap_or_else(|_| format!("{}/shim/build", manifest));
+    let base_dylib = Path::new(&dylib_dir).join("libstockfish_base.dylib");
+    if !base_dylib.exists() {
         panic!(
-            "Stockfish shim library not found: {}\n\
-             Build it with shim/build.sh (needs a Stockfish source tree), \
-             or set SF_SHIM_LIB to the .a path.",
-            lib
+            "Stockfish shim dylib not found: {}\n\
+             Run shim/build_dylibs.sh (needs a Stockfish source tree; set \
+             SF_SRC if it is not at the default location), or set \
+             SF_DYLIB_DIR to the directory holding the dylibs.",
+            base_dylib.display()
         );
     }
+    println!("cargo:rustc-env=SF_DYLIB_DIR={}", dylib_dir);
+    println!("cargo:rerun-if-changed={}", base_dylib.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        Path::new(&dylib_dir).join("libstockfish_dp.dylib").display()
+    );
 
-    // libsf_host_arm64.a -> link-search the directory, link static=sf_host_arm64
-    let dir = lib_path.parent().expect("lib path has a parent");
-    let file = lib_path.file_stem().and_then(|s| s.to_str()).expect("utf-8 file name");
-    let link_name = file.strip_prefix("lib").unwrap_or(file);
-
-    println!("cargo:rustc-link-search=native={}", dir.display());
-    println!("cargo:rustc-link-lib=static={}", link_name);
-
-    // Relink when the shim library or its sources change — without this,
-    // cargo happily links a stale .a after shim/build.sh reruns (observed:
-    // a shim fix appeared to "not work" because the test binary was never
-    // relinked).
-    println!("cargo:rerun-if-changed={}", lib_path.display());
-    println!("cargo:rerun-if-changed=shim/sf_shim.cpp");
-    println!("cargo:rerun-if-changed=shim/sf_shim.h");
-
-    // The shim and Stockfish are C++; link the C++ runtime and threading lib.
-    println!("cargo:rustc-link-lib=c++");
-    match env::var("CARGO_CFG_TARGET_OS").unwrap_or_default().as_str() {
-        "macos" | "ios" | "linux" => println!("cargo:rustc-link-lib=pthread"),
-        _ => {}
-    }
-
-    // NNUE network: embedded via include_bytes!(env!("NETWORK_PATH")) in
+    // --- NNUE network: embedded via include_bytes!(env!("NETWORK_PATH")) in
     // src/engine.rs and extracted to a temp file on first engine creation.
-    let sf_src = env::var("SF_SRC")
-        .unwrap_or_else(|_| format!("{}/../../stockfish-19", manifest));
+    let sf_src =
+        env::var("SF_SRC").unwrap_or_else(|_| format!("{}/../../stockfish-19", manifest));
     let net: PathBuf = match env::var("SF_NET") {
         Ok(p) => PathBuf::from(p),
         Err(_) => {

@@ -5,46 +5,16 @@
 //! the FFI layer serialises access with a mutex (mirroring the engine this
 //! replaces). `stop` may be called from another thread while a search runs.
 
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_int, c_void, CString};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 // ---------------------------------------------------------------------------
-// Raw shim bindings (search side)
+// Shim entry points (resolved at runtime, see crate::shim_api)
 // ---------------------------------------------------------------------------
 
-/// Mirrors the shim's `SFSearchResult`.
-#[repr(C)]
-struct SfSearchResult {
-    bestmove: [c_char; 8],
-    score_cp: c_int,
-    mate_in: c_int,
-    depth: c_int,
-    nodes: u64,
-    time_ms: u64,
-}
-
-/// Mirrors the shim's `SFLimits`.
-#[repr(C)]
-struct SfLimits {
-    movetime_ms: u64,
-    depth: c_int,
-    nodes: u64,
-}
-
-extern "C" {
-    fn sf_create(net_file: *const c_char, hash_mb: c_int, threads: c_int) -> *mut c_void;
-    fn sf_destroy(engine: *mut c_void);
-    fn sf_search_limits(
-        engine: *mut c_void,
-        fen: *const c_char,
-        limits: SfLimits,
-    ) -> SfSearchResult;
-    fn sf_stop(engine: *mut c_void);
-    fn sf_set_threads(engine: *mut c_void, threads: c_int);
-    fn sf_set_hash(engine: *mut c_void, megabytes: c_int);
-}
+use crate::shim_api::{api, SfLimits};
 
 // ---------------------------------------------------------------------------
 // NNUE network: embedded at compile time, extracted once per install
@@ -111,7 +81,7 @@ impl SearchBackend {
         let net = net_path()?;
         let net_c = CString::new(net.as_os_str().as_encoded_bytes()).ok()?;
         let handle =
-            unsafe { sf_create(net_c.as_ptr(), hash_mb.max(0), threads.max(0)) };
+            (api().create)(net_c.as_ptr(), hash_mb.max(0), threads.max(0));
         if handle.is_null() {
             return None;
         }
@@ -128,7 +98,7 @@ impl SearchBackend {
             depth,
             nodes,
         };
-        let out = unsafe { sf_search_limits(self.handle, fen_c.as_ptr(), limits) };
+        let out = (api().search_limits)(self.handle, fen_c.as_ptr(), limits);
         let mut best = [0u8; 8];
         for (dst, src) in best.iter_mut().zip(out.bestmove.iter()) {
             *dst = *src as u8;
@@ -153,13 +123,13 @@ impl SearchBackend {
 
     /// Set the search thread count (takes effect on the next search).
     pub fn set_threads(&self, threads: u32) {
-        unsafe { sf_set_threads(self.handle, threads as c_int) };
+        (api().set_threads)(self.handle, threads as c_int);
     }
 
     /// Resize the transposition table in megabytes (clears it).
     pub fn set_hash(&self, megabytes: u32) {
         if megabytes > 0 {
-            unsafe { sf_set_hash(self.handle, megabytes as c_int) };
+            (api().set_hash)(self.handle, megabytes as c_int);
         }
     }
 }
@@ -173,14 +143,14 @@ impl SearchBackend {
 /// stop between searches is harmless.
 pub unsafe fn stop_raw(handle: *mut c_void) {
     if !handle.is_null() {
-        sf_stop(handle);
+        (api().stop)(handle);
     }
 }
 
 impl Drop for SearchBackend {
     fn drop(&mut self) {
         if !self.handle.is_null() {
-            unsafe { sf_destroy(self.handle) };
+            (api().destroy)(self.handle);
             self.handle = std::ptr::null_mut();
         }
     }

@@ -14,6 +14,7 @@ pub mod board;
 mod engine;
 pub mod ffi;
 pub mod san;
+mod shim_api;
 
 pub use board::{values, Board, BoardError, Move, Piece, PieceType, Side, Square, Status};
 pub use san::{legal_moves_with_san, san_of};
