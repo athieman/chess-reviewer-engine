@@ -147,6 +147,17 @@ int main(int argc, char** argv) {
     CHECK(sf_board_make(b, "g7g8q") == 0, "make g8Q");
     CHECK(sf_board_piece(b, 6 + 7 * 8) == 5, "g8 white queen");
 
+    /* --- castling: Stockfish encodes king->rook internally; the shim must
+     * expose canonical UCI king->king-square in both directions --- */
+    CHECK(sf_board_set_fen(b, "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1") == 0, "set castle fen");
+    CHECK(sf_board_is_legal(b, "e1g1") == 1, "O-O legal");
+    CHECK(sf_board_is_legal(b, "e1c1") == 1, "O-O-O legal");
+    CHECK(sf_board_make(b, "e1g1") == 0, "make O-O");
+    expect_fen(b, "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1", "after O-O");
+    CHECK(sf_board_undo(b) == 0, "undo O-O");
+    CHECK(sf_board_make(b, "e1c1") == 0, "make O-O-O");
+    expect_fen(b, "r3k2r/8/8/8/8/8/8/2KR3R b kq - 1 1", "after O-O-O");
+
     /* --- attackers --- */
     /* d4 attacked by black pawn e5 (down-capture) and white queen d1
      * (open d-file: d2/d3 empty) */

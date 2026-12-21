@@ -231,10 +231,23 @@ bool parse_uci(const char* uci, Square& from, Square& to, PieceType& promo) {
     return true;
 }
 
+// Stockfish encodes castling as a CASTLING-typed move from the king square
+// to the ROOK square (e.g. e1->h1); UCI — and everything above the shim —
+// speaks the canonical king->king-square form (e1->g1). Translate.
+Square castling_king_to(const Move& m) {
+    return file_of(m.to_sq()) > file_of(m.from_sq())
+               ? Square(m.from_sq() + 2)   // king side: rook h1 -> king g1
+               : Square(m.from_sq() - 2);  // queen side: rook a1 -> king c1
+}
+
 // Does a generated legal move match the requested from/to/promotion? A
 // requested promotion must match a generated PROMOTION move of the same
-// piece; a plain request must match a non-promotion move.
+// piece; a plain request must match a non-promotion move. Castling moves
+// match on their canonical king destination.
 bool move_matches(const Move& lm, Square from, Square to, PieceType promo) {
+    if (lm.type_of() == CASTLING) {
+        return lm.from_sq() == from && castling_king_to(lm) == to;
+    }
     if (lm.from_sq() != from || lm.to_sq() != to) return false;
     if (promo == NO_PIECE_TYPE) return lm.type_of() != PROMOTION;
     return lm.type_of() == PROMOTION && lm.promotion_type() == promo;
@@ -335,11 +348,14 @@ int sf_board_legal_moves(void* p, char out[][8], int max) {
     int n = 0;
     for (const Move& m : list) {
         if (n >= max) break;
+        // Canonical UCI: castling prints as king->king-square, not the
+        // internal king->rook encoding.
+        const Square to = m.type_of() == CASTLING ? castling_king_to(m) : m.to_sq();
         char buf[8];
         buf[0] = char('a' + file_of(m.from_sq()));
         buf[1] = char('1' + rank_of(m.from_sq()));
-        buf[2] = char('a' + file_of(m.to_sq()));
-        buf[3] = char('1' + rank_of(m.to_sq()));
+        buf[2] = char('a' + file_of(to));
+        buf[3] = char('1' + rank_of(to));
         if (m.type_of() == PROMOTION) {
             buf[4] = "nbrq"[m.promotion_type() - KNIGHT];
             buf[5] = '\0';

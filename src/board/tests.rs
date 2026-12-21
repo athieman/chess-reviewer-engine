@@ -142,6 +142,20 @@ fn check_mate_stalemate() {
 }
 
 #[test]
+fn castling() {
+    // Regression: Stockfish encodes castling as king->rook internally; the
+    // shim must present canonical UCI (e1g1/e1c1) in both directions.
+    let mut b = Board::from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1").unwrap();
+    assert!(b.is_legal(mv("e1g1")));
+    assert!(b.is_legal(mv("e1c1")));
+    b.make(mv("e1g1")).unwrap();
+    assert_eq!(b.fen(), "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1");
+    b.undo().unwrap();
+    b.make(mv("e1c1")).unwrap();
+    assert_eq!(b.fen(), "r3k2r/8/8/8/8/8/8/2KR3R b kq - 1 1");
+}
+
+#[test]
 fn promotion() {
     let mut b = Board::from_fen("8/6P1/8/8/8/8/6k1/4K3 w - - 0 1").unwrap();
     assert!(b.is_legal(mv("g7g8q")));

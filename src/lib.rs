@@ -6,5 +6,6 @@
 
 pub mod board;
 mod ffi;
+pub mod san;
 
 pub use board::{Board, BoardError, Move, Piece, PieceType, Side, Square, Status};
