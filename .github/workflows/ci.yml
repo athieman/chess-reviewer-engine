@@ -9,7 +9,7 @@ on:
 jobs:
   test:
     name: Rust tests (host dylibs + engine suite)
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # build.rs and shim/build_dylibs.sh both look for the Stockfish tree
       # here; CI checks it out as a sibling of the engine repo.
