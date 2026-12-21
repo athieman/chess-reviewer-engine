@@ -790,6 +790,56 @@ mod tests {
     }
 
     #[test]
+    fn fixture_game_classifies_a_queen_hang_as_a_blunder() {
+        // Output-level regression: the app's whole value proposition is the
+        // classification. 1.e4 e5 2.Qh5 Nf6 3.Nc3?? ignores the attack on
+        // the queen — Black simply takes it. The pipeline must label the
+        // ignoring move a mistake-or-worse with a large centipawn loss and
+        // an explanation. (An earlier draft hung the queen on move 2 and the
+        // engine correctly called that only ~50cp: the queen retreats, so
+        // nothing is actually lost.)
+        // Classifications, training pauses, and puzzle generation all key
+        // off these fields.
+        struct NoopListener;
+        impl AnalysisProgressListener for NoopListener {
+            fn on_progress(&self, _completed: u32, _total: u32) {}
+        }
+        let analysis = analyze_game(
+            None,
+            vec![
+                "e4".into(),
+                "e5".into(),
+                "Qh5".into(),
+                "Nf6".into(),
+                "Nc3".into(),
+            ],
+            300,
+            Box::new(NoopListener),
+        )
+        .expect("analysis failed");
+
+        assert_eq!(analysis.plies.len(), 5);
+
+        let ignoring = &analysis.plies[4];
+        assert_eq!(ignoring.san, "Nc3");
+        assert_eq!(ignoring.color, "w");
+        assert!(
+            matches!(
+                ignoring.classification,
+                Some(MoveClassification::Blunder) | Some(MoveClassification::Mistake)
+            ),
+            "Nc3?? classified as {:?} (cp_loss {})",
+            ignoring.classification,
+            ignoring.cp_loss
+        );
+        assert!(ignoring.cp_loss >= 400, "cp_loss {}", ignoring.cp_loss);
+        assert!(
+            ignoring.explanation.is_some(),
+            "mistakes and blunders carry an explanation"
+        );
+    }
+
+    #[test]
     fn sparse_endgame_scores_stay_on_a_meaningful_scale() {
         // Regression: SF19 formats near-win internal scores through a
         // material-scaled transform that can emit absurd "centipawn"
