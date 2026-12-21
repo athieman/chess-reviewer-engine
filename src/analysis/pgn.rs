@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 /// A parsed PGN: headers plus the main-line moves.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, uniffi::Record)]
 pub struct PgnDocument {
     /// PGN tag pairs, e.g. `White` -> `alice`.
     pub headers: HashMap<String, String>,

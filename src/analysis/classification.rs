@@ -6,9 +6,7 @@
 
 /// Move quality classification.
 ///
-/// (The UniFFI enum derive lands with the FFI surface; this crate keeps the
-/// analysis layer dependency-free.)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum MoveClassification {
     /// A mainline opening-theory move (see [`super::book`]); not judged on
     /// its merit, exactly like chess.com's "Book" label.

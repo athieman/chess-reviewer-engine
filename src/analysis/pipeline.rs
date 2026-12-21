@@ -58,9 +58,7 @@ pub struct AnalyzedMove {
 }
 
 /// Per-ply analysis result.
-///
-/// (UniFFI record derives land with the FFI surface.)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct MoveAssessment {
     /// 1-based ply index in the game (1 = White's first move).
     pub ply: u32,
@@ -86,7 +84,7 @@ pub struct MoveAssessment {
 }
 
 /// Full-game analysis.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct GameAnalysis {
     /// Analysis engine identity (version / per-position time), so stale
     /// analyses can be detected.
@@ -105,7 +103,7 @@ pub struct GameAnalysis {
 
 /// Result of replaying SAN moves: UCI moves plus the position *before* each
 /// move and the final position (`fens.count == moves.count + 1`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct ReplayResult {
     pub moves: Vec<String>,
     pub fens: Vec<String>,
@@ -558,10 +556,10 @@ mod tests {
         ];
         // The fixtures encode the material story by totals: between
         // fens[0] and fens[2] White is net one knight down (the g1 square
-        // empties; the e4 knight re-appears on f3). The fork's original
-        // fixtures used 8 pawns with 3 knights — an impossible position
-        // Stockfish rejects (its promotion-eligibility check caps extra
-        // pieces at 8 - pawn_count), so they became 7-pawn positions here.
+        // empties; the e4 knight re-appears on f3). The original fixtures
+        // used 8 pawns with 3 knights — an impossible position Stockfish
+        // rejects (its promotion-eligibility check caps extra pieces at
+        // 8 - pawn_count), so they became 7-pawn positions here.
         let fens = vec![
             "rnbqkbnr/pp3ppp/8/3p4/4N3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2".into(),
             "rnbqkbnr/pp3ppp/8/3p4/4N3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2".into(),

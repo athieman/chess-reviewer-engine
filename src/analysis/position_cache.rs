@@ -45,7 +45,10 @@ fn now_ms() -> i64 {
 /// plus the pinned Stockfish tag. Entries stamped differently are
 /// invalidated on load, so search changes never serve stale evaluations —
 /// bumping the version (or the Stockfish pin) invalidates the cache.
-fn engine_stamp() -> String {
+///
+/// Shared with the FFI layer's `engine_build_stamp` so analyses and cache
+/// entries always agree on identity.
+pub(crate) fn engine_stamp() -> String {
     format!("{}+sf19", env!("CARGO_PKG_VERSION"))
 }
 

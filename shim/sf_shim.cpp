@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,6 +34,8 @@ struct ShimEngine {
     Score score;
     bool haveScore = false;
     int depth = 0;
+    unsigned long long nodes = 0;
+    unsigned long long time_ms = 0;
 };
 
 /// Translate a Stockfish Score into the shim's (score_cp, mate_in) pair,
@@ -107,6 +110,8 @@ void* sf_create(const char* net_file, int hash_mb, int threads) {
         shim->score = info.score;
         shim->haveScore = true;
         shim->depth = info.depth;
+        shim->nodes = info.nodes;
+        shim->time_ms = info.timeMs;
 #ifdef SF_SHIM_DEBUG
         fprintf(stderr, "[shim] update depth=%d\n", info.depth);
 #endif
@@ -133,6 +138,12 @@ int sf_set_position(void* p, const char* fen) {
 }
 
 SFSearchResult sf_search(void* p, const char* fen, unsigned long long movetime_ms) {
+    SFLimits limits{};
+    limits.movetime_ms = movetime_ms;
+    return sf_search_limits(p, fen, limits);
+}
+
+SFSearchResult sf_search_limits(void* p, const char* fen, SFLimits limits) {
     SFSearchResult out{};
     auto* shim = static_cast<ShimEngine*>(p);
     if (!shim || !shim->engine || !fen) return out;
@@ -142,6 +153,8 @@ SFSearchResult sf_search(void* p, const char* fen, unsigned long long movetime_m
         shim->bestmove.clear();
         shim->haveScore = false;
         shim->depth = 0;
+        shim->nodes = 0;
+        shim->time_ms = 0;
     }
     if (shim->engine->set_position(fen, {}).has_value()) {
 #ifdef SF_SHIM_DEBUG
@@ -153,16 +166,18 @@ SFSearchResult sf_search(void* p, const char* fen, unsigned long long movetime_m
     fprintf(stderr, "[shim] position set\n");
 #endif
 
-    Search::LimitsType limits;
-    limits.movetime = movetime_ms;
+    Search::LimitsType lim;
+    lim.movetime = limits.movetime_ms;
+    lim.depth = limits.depth; // 0 = unlimited (Stockfish default)
+    lim.nodes = limits.nodes;
     // The UCI parser sets startTime to the clock at go(); leaving it 0
     // makes time management compute elapsed time against the epoch and
     // the search never terminates. Mirror what UCIEngine::go does.
-    limits.startTime = now();
+    lim.startTime = now();
 #ifdef SF_SHIM_DEBUG
     auto t0 = std::chrono::steady_clock::now();
 #endif
-    shim->engine->go(limits);
+    shim->engine->go(lim);
 #ifdef SF_SHIM_DEBUG
     fprintf(stderr, "[shim] after go\n");
 #endif
@@ -177,6 +192,8 @@ SFSearchResult sf_search(void* p, const char* fen, unsigned long long movetime_m
     std::lock_guard lock(shim->mtx);
     std::strncpy(out.bestmove, shim->bestmove.c_str(), sizeof(out.bestmove) - 1);
     out.depth = shim->depth;
+    out.nodes = shim->nodes;
+    out.time_ms = shim->time_ms;
     if (shim->haveScore) extract(shim->score, out);
     return out;
 }
@@ -184,6 +201,25 @@ SFSearchResult sf_search(void* p, const char* fen, unsigned long long movetime_m
 void sf_stop(void* p) {
     auto* shim = static_cast<ShimEngine*>(p);
     if (shim && shim->engine) shim->engine->stop();
+}
+
+void sf_set_threads(void* p, int threads) {
+    auto* shim = static_cast<ShimEngine*>(p);
+    if (!shim || !shim->engine || threads < 1) return;
+    Engine& e = *shim->engine;
+    int clamped = std::min(threads, MaxThreads);
+    // OptionsMap's operator[] is const-only; options are set through the
+    // UCI setoption path, exactly like UCIEngine does for "setoption".
+    std::istringstream ss(std::string("setoption name Threads value ") +
+                          std::to_string(clamped));
+    e.get_options().setoption(ss);
+    e.resize_threads();
+}
+
+void sf_set_hash(void* p, int megabytes) {
+    auto* shim = static_cast<ShimEngine*>(p);
+    if (!shim || !shim->engine || megabytes <= 0) return;
+    shim->engine->set_tt_size(static_cast<usize>(megabytes));
 }
 
 /* ---- Board API (P1) ---- */

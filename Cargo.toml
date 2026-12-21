@@ -8,8 +8,31 @@ description = "Chess analysis engine for the Chess Analyzer app: Stockfish 19 se
 [lib]
 name = "chess_analyzer_engine"
 path = "src/lib.rs"
+# lib for tests, cdylib for the uniffi Swift bindings, staticlib for iOS
+# xcframework packaging.
+crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
+uniffi = "0.33"
+
+[[bin]]
+name = "chess-analyzer-uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+
+[features]
+# Enables the uniffi-bindgen binary (tool for generating Swift/Kotlin bindings).
+bindgen-tool = ["uniffi/cli"]
 
 [profile.release]
+opt-level = 3
 lto = "thin"
+codegen-units = 1
+# Unwind, not abort: uniffi converts panics at the FFI boundary into catchable
+# errors only when panics can unwind (with abort, an engine bug crashes the
+# host app). Do not "optimize" this back to abort.
+panic = "unwind"
+
+# Run tests optimized: the FFI tests drive real Stockfish searches, which are
+# prohibitively slow at debug optimization levels.
+[profile.test]
+opt-level = 3

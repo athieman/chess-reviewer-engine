@@ -29,12 +29,23 @@ extern "C" {
 /// mate_in: 0 when no forced mate; otherwise the signed number of MOVES
 ///   (positive = side to move mates, negative = side to move is mated).
 /// depth: last completed search depth.
+/// nodes: total nodes searched; time_ms: wall-clock search duration.
 typedef struct {
     char bestmove[8];
     int  score_cp;
     int  mate_in;
     int  depth;
+    unsigned long long nodes;
+    unsigned long long time_ms;
 } SFSearchResult;
+
+/// Search limits for sf_search_limits. Zero = no limit for that field.
+/// `nodes` is a soft node cap (Stockfish's LimitsType::nodes).
+typedef struct {
+    unsigned long long movetime_ms;
+    int                 depth;
+    unsigned long long nodes;
+} SFLimits;
 
 /// Create an engine. `net_file` is the FULL path to the NNUE network file
 /// (nn-*.nnue); pass NULL to rely on the default lookup. Stockfish derives
@@ -54,8 +65,18 @@ int sf_set_position(void* engine, const char* fen);
 /// completion, and return the result.
 SFSearchResult sf_search(void* engine, const char* fen, unsigned long long movetime_ms);
 
+/// Blocking search with explicit limits (movetime, depth, soft nodes).
+SFSearchResult sf_search_limits(void* engine, const char* fen, SFLimits limits);
+
 /// Request the running search stop (sf_search then returns early).
 void sf_stop(void* engine);
+
+/// Set the number of search threads (clamped to 1..=MaxThreads). Takes
+/// effect on the next search.
+void sf_set_threads(void* engine, int threads);
+
+/// Resize the transposition table in megabytes (clears it).
+void sf_set_hash(void* engine, int megabytes);
 
 /* ---- Board API ----
  *

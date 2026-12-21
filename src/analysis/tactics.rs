@@ -410,7 +410,7 @@ fn pin_or_skewer_phrase(
 /// an enemy slider attacks the piece and `side`'s king sits behind it on the
 /// same ray. (Stockfish exposes pinners and check info, but not a pinned-
 /// pieces bitboard, so this derives pins from the ray geometry.)
-fn absolutely_pinned(board: &Board, side: Side, by: Side) -> Vec<Square> {
+pub(crate) fn absolutely_pinned(board: &Board, side: Side, by: Side) -> Vec<Square> {
     let king = match board.king_square(side) {
         Some(k) => k,
         None => return Vec::new(),
@@ -531,9 +531,10 @@ mod tests {
 
     #[test]
     fn absolute_pin_to_the_king() {
-        // Re1 pins the knight on e5 to the king on e8. (The fork's FEN had
-        // the king on d1, making Ra1-e1 illegal — it passed through its own
-        // king; Hobbes' permissive make teleported it. The shim validates.)
+        // Re1 pins the knight on e5 to the king on e8. (The original
+        // fixture had the king on d1, making Ra1-e1 illegal — it passed
+        // through its own king, which an unvalidating board tolerated.
+        // The shim validates.)
         let p = phrase("4k3/8/8/4n3/8/8/8/R4K2 w - - 0 1", "a1e1");
         assert_eq!(p.as_deref(), Some("pins the knight to the king"));
     }
@@ -565,9 +566,10 @@ mod tests {
     fn names_the_refutation_the_played_move_allows() {
         // White plays Ne4 (a knight jump into a hole on the queen's
         // diagonal); the queen on d5 takes it for free — nothing defends
-        // e4. (The fork's original test used "c3d4", which is not a knight
-        // move at all; Hobbes' permissive make teleported the piece and the
-        // test passed on an illegitimate position. The shim validates.)
+        // e4. (The original test used "c3d4", which is not a knight move at
+        // all; the previous engine's unvalidating make teleported the piece
+        // and the test passed on an illegitimate position. The shim
+        // validates.)
         let p = problem(
             "rnb1kbnr/pppppppp/8/3q4/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1",
             "c3e4",

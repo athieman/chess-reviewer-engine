@@ -1,17 +1,24 @@
-// Links the Stockfish C shim static library.
-//
-// The shim (shim/sf_shim.{h,cpp}, vendored into this repo) is built by
-// shim/build.sh against a Stockfish source checkout; Stockfish's own
-// Makefile is desktop-only, so build.sh compiles its sources directly.
-//
-// SF_SHIM_LIB points at the prebuilt static lib for the host triple, e.g.
-//   SF_SHIM_LIB=~/Developer/stockfish-19/shim/build/libsf_host_arm64.a
-// iOS/xcframework packaging (P6) supplies its own slice via the same knob.
+//! Links the Stockfish C shim static library and locates the NNUE network.
+//!
+//! The shim (shim/sf_shim.{h,cpp}, vendored into this repo) is built by
+//! shim/build.sh against a Stockfish source checkout; Stockfish's own
+//! Makefile is desktop-only, so build.sh compiles its sources directly.
+//!
+//! SF_SHIM_LIB points at the prebuilt static lib for the host triple, e.g.
+//!   SF_SHIM_LIB=shim/build/libsf_host_arm64.a
+//! iOS/xcframework packaging supplies its own slice via the same knob.
+//!
+//! SF_NET (or the first nn-*.nnue under $SF_SRC/src) points at the NNUE
+//! network, which is embedded into the library at compile time — the app
+//! creates engines with no arguments, exactly like the engine it replaces.
 use std::env;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=SF_SHIM_LIB");
+    println!("cargo:rerun-if-env-changed=SF_SRC");
+    println!("cargo:rerun-if-env-changed=SF_NET");
 
     let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let default_lib = format!("{}/shim/build/libsf_host_arm64.a", manifest);
@@ -41,4 +48,42 @@ fn main() {
         "macos" | "ios" | "linux" => println!("cargo:rustc-link-lib=pthread"),
         _ => {}
     }
+
+    // NNUE network: embedded via include_bytes!(env!("NETWORK_PATH")) in
+    // src/engine.rs and extracted to a temp file on first engine creation.
+    let sf_src = env::var("SF_SRC")
+        .unwrap_or_else(|_| format!("{}/../../stockfish-19", manifest));
+    let net: PathBuf = match env::var("SF_NET") {
+        Ok(p) => PathBuf::from(p),
+        Err(_) => {
+            let src_dir = Path::new(&sf_src).join("src");
+            let mut nets: Vec<PathBuf> = fs::read_dir(&src_dir)
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .filter(|p| {
+                            p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| {
+                                    n.starts_with("nn-") && n.ends_with(".nnue")
+                                })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            nets.sort();
+            nets.into_iter().next().unwrap_or_else(|| {
+                panic!(
+                    "No NNUE network (nn-*.nnue) found under {}/src — \
+                     run the Stockfish tree's scripts/net.sh, or set SF_NET.",
+                    sf_src
+                )
+            })
+        }
+    };
+    if !net.exists() {
+        panic!("NNUE network not found: {}", net.display());
+    }
+    println!("cargo:rustc-env=NETWORK_PATH={}", net.display());
+    println!("cargo:rerun-if-changed={}", net.display());
 }
