@@ -122,6 +122,25 @@ int sf_board_attackers(void* board, int square, int by_black, int* squares, int 
 /// or -1 on error.
 int sf_board_status(void* board);
 
+/// The side's king square, or -1 on error (positions are validated, so a
+/// king always exists).
+int sf_board_king_square(void* board, int side);
+
+/// Bitmask of all squares attacked by `side`'s pawns (bit `s` set = square
+/// s attacked). 0 on error.
+unsigned long long sf_board_pawn_attacks(void* board, int side);
+
+/// Bitmask of squares attacked by the piece `piece_code` (0 = empty,
+/// 1..6 = white P N B R Q K, 9..14 = black) placed on `square`, using the
+/// position's occupancy for sliders (pawns ignore occupancy). 0 on error.
+unsigned long long sf_board_attacks_from(void* board, int square, int piece_code);
+
+/// Static exchange evaluation of the UCI move: 1 if the move's SEE value is
+/// at least `threshold`, 0 if not or the move is illegal/unparseable.
+/// Threshold is in Stockfish Value units (pawn = 208, knight = 781,
+/// bishop = 825, rook = 1276, queen = 2538).
+int sf_board_see_ge(void* board, const char* uci, int threshold);
+
 #ifdef __cplusplus
 }
 #endif

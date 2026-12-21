@@ -37,4 +37,8 @@ extern "C" {
         max: c_int,
     ) -> c_int;
     pub fn sf_board_status(board: *mut c_void) -> c_int;
+    pub fn sf_board_king_square(board: *mut c_void, side: c_int) -> c_int;
+    pub fn sf_board_pawn_attacks(board: *mut c_void, side: c_int) -> u64;
+    pub fn sf_board_attacks_from(board: *mut c_void, square: c_int, piece_code: c_int) -> u64;
+    pub fn sf_board_see_ge(board: *mut c_void, uci: *const c_char, threshold: c_int) -> c_int;
 }

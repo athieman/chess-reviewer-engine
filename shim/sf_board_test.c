@@ -175,6 +175,31 @@ int main(int argc, char** argv) {
     CHECK((sqs[0] == 8 && sqs[1] == 9) || (sqs[0] == 9 && sqs[1] == 8),
           "a1 attackers are a2(8) and b2(9), got %d %d", sqs[0], sqs[1]);
 
+    /* --- king squares / pawn attacks / hypothetical attacks / SEE --- */
+    CHECK(sf_board_set_fen(b, START) == 0, "reset to start");
+    CHECK(sf_board_king_square(b, 0) == 4, "white king e1");
+    CHECK(sf_board_king_square(b, 1) == 60, "black king e8");
+    CHECK(sf_board_pawn_attacks(b, 0) == 0xFFULL << 16, "white pawns attack rank 3");
+    CHECK(sf_board_pawn_attacks(b, 1) == 0xFFULL << 40, "black pawns attack rank 6");
+
+    CHECK(sf_board_set_fen(b, "4k3/8/8/8/8/8/8/R3K3 w - - 0 1") == 0, "set lone rook fen");
+    unsigned long long am = sf_board_attacks_from(b, 0, 4); /* white Ra1 */
+    CHECK((am & (1ULL << 8)) != 0, "Ra1 attacks a2");
+    CHECK((am & (1ULL << 56)) != 0, "Ra1 attacks a8");
+    CHECK((am & (1ULL << 3)) != 0, "Ra1 attacks d1");
+    CHECK((am & (1ULL << 5)) == 0, "Ra1 stopped by king on e1");
+
+    CHECK(sf_board_set_fen(b, START) == 0, "reset to start");
+    am = sf_board_attacks_from(b, 3, 4); /* hypothetical white Rd1 */
+    CHECK((am & (1ULL << 11)) != 0, "Rd1 attacks d2");
+    CHECK((am & (1ULL << 19)) == 0, "Rd1 blocked before d3 by own pawn");
+
+    /* SEE: Qxd3 into a rook-defended square is an even exchange */
+    CHECK(sf_board_set_fen(b, "3rk3/8/8/8/8/3q4/3Q4/4K3 w - - 0 1") == 0, "set see fen");
+    CHECK(sf_board_see_ge(b, "d2d3", 0) == 1, "Qxd3 see >= 0");
+    CHECK(sf_board_see_ge(b, "d2d3", 1) == 0, "Qxd3 see < 1");
+    CHECK(sf_board_see_ge(b, "d2d9", 1) == 0, "garbage move see -> 0");
+
     /* --- bad FEN is rejected and board stays sane --- */
     CHECK(sf_board_set_fen(b, "not a fen") == 1, "bad fen rejected");
     expect_fen(b, START, "after bad fen");

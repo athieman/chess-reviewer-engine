@@ -428,4 +428,60 @@ int sf_board_status(void* p) {
     return status_of(b->pos);
 }
 
+int sf_board_king_square(void* p, int side) {
+    auto* b = static_cast<ShimBoard*>(p);
+    if (!b || (side != 0 && side != 1)) return -1;
+    // square<KING> asserts a unique king; set() validates king counts.
+    return side ? (int)b->pos.template square<KING>(BLACK)
+                : (int)b->pos.template square<KING>(WHITE);
+}
+
+unsigned long long sf_board_pawn_attacks(void* p, int side) {
+    auto* b = static_cast<ShimBoard*>(p);
+    if (!b || (side != 0 && side != 1)) return 0;
+    return side
+               ? (unsigned long long)pawn_attacks_bb<BLACK>(b->pos.pieces(BLACK, PAWN))
+               : (unsigned long long)pawn_attacks_bb<WHITE>(b->pos.pieces(WHITE, PAWN));
+}
+
+unsigned long long sf_board_attacks_from(void* p, int square, int piece_code) {
+    auto* b = static_cast<ShimBoard*>(p);
+    if (!b || square < 0 || square >= SQUARE_NB) return 0;
+    // Codes 1..6 (white) / 9..14 (black); type = code % 8 in 1..6.
+    const int t = piece_code % 8;
+    if (piece_code == 0 || t < PAWN || t > KING) return 0;
+    const Square s = Square(square); // ={}, not (): the paren form is a function decl
+    const bool black = piece_code > 8;
+    switch (t) {
+        case PAWN:
+            return black ? (unsigned long long)pawn_attacks_bb<BLACK>(square_bb(s))
+                         : (unsigned long long)pawn_attacks_bb<WHITE>(square_bb(s));
+        case KNIGHT:
+            return (unsigned long long)Attacks::attacks_bb<KNIGHT>(s, b->pos.pieces());
+        case BISHOP:
+            return (unsigned long long)Attacks::attacks_bb<BISHOP>(s, b->pos.pieces());
+        case ROOK:
+            return (unsigned long long)Attacks::attacks_bb<ROOK>(s, b->pos.pieces());
+        case QUEEN:
+            return (unsigned long long)Attacks::attacks_bb<QUEEN>(s, b->pos.pieces());
+        case KING:
+            return (unsigned long long)Attacks::attacks_bb<KING>(s, b->pos.pieces());
+    }
+    return 0;
+}
+
+int sf_board_see_ge(void* p, const char* uci, int threshold) {
+    auto* b = static_cast<ShimBoard*>(p);
+    if (!b || !uci) return 0;
+    Square from, to;
+    PieceType promo;
+    if (!parse_uci(uci, from, to, promo)) return 0;
+    MoveList<LEGAL> list(b->pos);
+    for (const Move& lm : list) {
+        if (move_matches(lm, from, to, promo))
+            return b->pos.see_ge(lm, threshold) ? 1 : 0;
+    }
+    return 0;
+}
+
 }  // extern "C"

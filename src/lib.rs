@@ -8,4 +8,7 @@ pub mod board;
 mod ffi;
 pub mod san;
 
-pub use board::{Board, BoardError, Move, Piece, PieceType, Side, Square, Status};
+pub mod analysis;
+
+pub use board::{values, Board, BoardError, Move, Piece, PieceType, Side, Square, Status};
+pub use san::{legal_moves_with_san, san_of};

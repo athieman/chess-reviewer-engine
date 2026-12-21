@@ -98,13 +98,14 @@ impl Side {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[repr(u8)]
 pub enum PieceType {
-    Pawn,
-    Knight,
-    Bishop,
-    Rook,
-    Queen,
-    King,
+    Pawn = 1,
+    Knight = 2,
+    Bishop = 3,
+    Rook = 4,
+    Queen = 5,
+    King = 6,
 }
 
 impl PieceType {
@@ -119,6 +120,11 @@ impl PieceType {
             6 => Some(PieceType::King),
             _ => None,
         }
+    }
+
+    /// 1..6 (P N B R Q K), matching the shim's piece encoding.
+    pub const fn index(self) -> u8 {
+        self as u8
     }
 
     /// SAN piece letter ("N", "B", "R", "Q", "K"; empty for pawn).
@@ -264,6 +270,15 @@ impl Status {
 // ---------------------------------------------------------------------------
 // Board
 // ---------------------------------------------------------------------------
+
+/// Stockfish's Value scale (Stockfish `types.h`), used for SEE thresholds.
+pub mod values {
+    pub const PAWN: i32 = 208;
+    pub const KNIGHT: i32 = 781;
+    pub const BISHOP: i32 = 825;
+    pub const ROOK: i32 = 1276;
+    pub const QUEEN: i32 = 2538;
+}
 
 const MAX_LEGAL_MOVES: usize = 256;
 
@@ -430,6 +445,51 @@ impl Board {
             checkmate: s & ffi::SF_BOARD_CHECKMATE != 0,
             stalemate: s & ffi::SF_BOARD_STALEMATE != 0,
         }
+    }
+
+    /// The side's king square.
+    pub fn king_square(&self, side: Side) -> Option<Square> {
+        match unsafe { ffi::sf_board_king_square(self.handle, side as c_int) } {
+            s if s >= 0 => Square::from_parts((s as u8) & 7, s as u8 >> 3),
+            _ => None,
+        }
+    }
+
+    /// Bitmask of squares attacked by `side`'s pawns (bit `sq.index()`).
+    pub fn pawn_attacks(&self, side: Side) -> u64 {
+        unsafe { ffi::sf_board_pawn_attacks(self.handle, side as c_int) }
+    }
+
+    /// Bitmask of squares attacked by `piece` if it stood on `sq`, using
+    /// the position's occupancy for sliders (pawns ignore occupancy).
+    pub fn attacks_from(&self, sq: Square, piece: Piece) -> u64 {
+        let code = match piece.color {
+            Side::White => piece.kind as u8,          // 1..6
+            Side::Black => 8 + piece.kind as u8,      // 9..14
+        } as c_int;
+        unsafe { ffi::sf_board_attacks_from(self.handle, sq.index() as c_int, code) }
+    }
+
+    /// Static exchange evaluation: does `mv` win at least `threshold`
+    /// material (Stockfish Value units — see [`values`])? False for illegal
+    /// moves and when the exchange evaluation disagrees.
+    pub fn see_ge(&self, mv: Move, threshold: i32) -> bool {
+        with_cstr(&mv.to_uci(), |p| unsafe {
+            ffi::sf_board_see_ge(self.handle, p, threshold) == 1
+        })
+    }
+
+    /// All squares occupied by `side`, in square order.
+    pub fn squares_of(&self, side: Side) -> Vec<Square> {
+        (0..64u8)
+            .filter_map(|i| Square::from_parts(i & 7, i >> 3))
+            .filter(|&s| self.piece_at(s).is_some_and(|p| p.color == side))
+            .collect()
+    }
+
+    /// Color of the piece on `sq`, if occupied.
+    pub fn side_at(&self, sq: Square) -> Option<Side> {
+        self.piece_at(sq).map(|p| p.color)
     }
 
     /// An independent copy of this position.
