@@ -42,6 +42,14 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", dir.display());
     println!("cargo:rustc-link-lib=static={}", link_name);
 
+    // Relink when the shim library or its sources change — without this,
+    // cargo happily links a stale .a after shim/build.sh reruns (observed:
+    // a shim fix appeared to "not work" because the test binary was never
+    // relinked).
+    println!("cargo:rerun-if-changed={}", lib_path.display());
+    println!("cargo:rerun-if-changed=shim/sf_shim.cpp");
+    println!("cargo:rerun-if-changed=shim/sf_shim.h");
+
     // The shim and Stockfish are C++; link the C++ runtime and threading lib.
     println!("cargo:rustc-link-lib=c++");
     match env::var("CARGO_CFG_TARGET_OS").unwrap_or_default().as_str() {

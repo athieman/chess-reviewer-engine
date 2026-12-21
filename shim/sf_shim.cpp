@@ -54,6 +54,23 @@ void extract(const Score& s, SFSearchResult& out) {
     });
 }
 
+// Stockfish initializes its global attack tables and position state once
+// at startup (main.cpp does this before constructing the Engine). Without
+// it, movegen and evaluation run on zeroed tables and the search prunes
+// everything — garbage moves at impossible depths.
+//
+// ONE shared call_once gate for every entry point: Position::init() is not
+// safe to run concurrently, and separate per-API flags would let a board
+// call and an engine call execute it at the same time (observed: both
+// threads deadlocked inside Position::init when tests ran in parallel).
+void init_stockfish_once() {
+    static std::once_flag init;
+    std::call_once(init, [] {
+        Attacks::init();
+        Position::init();
+    });
+}
+
 }  // namespace
 
 extern "C" {
@@ -62,16 +79,7 @@ void* sf_create(const char* net_file, int hash_mb, int threads) {
     (void)hash_mb;    // option plumbing lands with the Rust integration
     (void)threads;    // (engine defaults are fine for the spike)
 
-    // Stockfish initializes its global attack tables and position state once
-    // at startup (main.cpp does this before constructing the Engine). Without
-    // it, movegen and evaluation run on zeroed tables and the search prunes
-    // everything — garbage moves at impossible depths. Idempotent via
-    // call_once so multiple engines share one initialization.
-    static std::once_flag engine_init;
-    std::call_once(engine_init, [] {
-        Attacks::init();
-        Position::init();
-    });
+    init_stockfish_once();
 
     auto shim = std::make_unique<ShimEngine>();
 
@@ -209,9 +217,9 @@ void sf_set_threads(void* p, int threads) {
     Engine& e = *shim->engine;
     int clamped = std::min(threads, MaxThreads);
     // OptionsMap's operator[] is const-only; options are set through the
-    // UCI setoption path, exactly like UCIEngine does for "setoption".
-    std::istringstream ss(std::string("setoption name Threads value ") +
-                          std::to_string(clamped));
+    // UCI setoption path. The stream must be positioned AFTER the
+    // "setoption" token (UCIEngine consumes the token before calling).
+    std::istringstream ss(std::string("name Threads value ") + std::to_string(clamped));
     e.get_options().setoption(ss);
     e.resize_threads();
 }
@@ -235,13 +243,9 @@ struct ShimBoard {
     std::deque<Move>      moves;
 };
 
-// One-time global init (attack tables, zobrist, etc.) — same as sf_create.
+// One-time global init — the shared gate, same as sf_create.
 void board_init_once() {
-    static std::once_flag init;
-    std::call_once(init, [] {
-        Attacks::init();
-        Position::init();
-    });
+    init_stockfish_once();
 }
 
 constexpr const char* kStartFen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";

@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub use crate::analysis::pipeline::ReplayResult;
 
 /// A legal move with both notations.
-#[derive(uniffi::Record)]
+#[derive(Debug, uniffi::Record)]
 pub struct EngineMove {
     /// Move in UCI notation, e.g. "e2e4".
     pub uci: String,
@@ -51,7 +51,7 @@ pub struct EngineMove {
 
 /// Search limits for [`ChessEngine::analyze`]. All fields are optional; zero means
 /// "no limit" for that field.
-#[derive(uniffi::Record)]
+#[derive(Debug, uniffi::Record)]
 pub struct SearchLimits {
     /// Maximum search depth in plies. 0 = no depth limit.
     pub depth: u32,
@@ -65,7 +65,7 @@ pub struct SearchLimits {
 }
 
 /// Result of a completed search.
-#[derive(uniffi::Record)]
+#[derive(Debug, uniffi::Record)]
 pub struct AnalysisResult {
     /// Best move found in UCI notation (e.g. "e2e4", "e7e8q"). Empty if there is no legal
     /// move (checkmate or stalemate).
