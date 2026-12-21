@@ -22,14 +22,20 @@ use crate::shim_api::{api, SfLimits};
 
 /// The embedded Stockfish network. Extracted to the temp directory on first
 /// use because Stockfish loads nets from files (and memory-maps a shared
-/// replica). The temp file is named by content length, so a changed network
-/// (almost always a changed size) re-extracts automatically.
+/// replica).
+///
+/// The extracted file MUST carry the net's original file name
+/// (`NNUE_FILE_NAME`, emitted by build.rs): Stockfish looks up its net by
+/// `EvalFileDefaultName` — the name baked into the engine at build time —
+/// inside the directory containing the path passed to `sf_create`. A
+/// differently-named copy is silently not found, and the engine then runs
+/// with no network. A size mismatch re-extracts, so a changed network is
+/// picked up even under the same name.
 fn net_path() -> Option<&'static PathBuf> {
     static NET: OnceLock<Option<PathBuf>> = OnceLock::new();
     NET.get_or_init(|| {
         let bytes: &[u8] = include_bytes!(env!("NETWORK_PATH"));
-        let dest = std::env::temp_dir()
-            .join(format!("chess-analyzer-engine-sf19-{}.nnue", bytes.len()));
+        let dest = std::env::temp_dir().join(env!("NNUE_FILE_NAME"));
         match fs::metadata(&dest) {
             Ok(md) if md.len() == bytes.len() as u64 => Some(dest),
             _ => {

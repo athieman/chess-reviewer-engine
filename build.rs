@@ -78,4 +78,14 @@ fn main() {
     }
     println!("cargo:rustc-env=NETWORK_PATH={}", net.display());
     println!("cargo:rerun-if-changed={}", net.display());
+
+    // Stockfish loads its net by EvalFileDefaultName — the file name baked
+    // into the engine at build time — from the directory containing the path
+    // handed to sf_create. The runtime extraction must therefore reproduce
+    // that exact file name; emit it so the extractor can.
+    let net_name = net
+        .file_name()
+        .and_then(|n| n.to_str())
+        .expect("net file name is utf-8");
+    println!("cargo:rustc-env=NNUE_FILE_NAME={}", net_name);
 }

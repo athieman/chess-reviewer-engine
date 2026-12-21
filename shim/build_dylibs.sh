@@ -30,6 +30,13 @@ INC="-I$SRC -I$SRC/nnue -I$SRC/syzygy"
 OUT="$REPO/shim/build"
 mkdir -p "$OUT"
 
+# Stockfish embeds its default NNUE net into every binary via incbin
+# (nnue/network.cpp) unless NNUE_EMBEDDING_OFF is defined — that single
+# define is the difference between a ~1MB dylib and a ~100MB one. The app
+# supplies the net itself (the Rust layer extracts its embedded copy to a
+# temp file and passes the path to sf_create), so the dylibs skip it.
+NET_FLAG=-DNNUE_EMBEDDING_OFF
+
 # build_dylib <obj-suffix> <out-dir> <name> <compile flags...> -- <link flags...>
 # The link step needs the same -target/-isysroot as the compile step; passing
 # them separately keeps that explicit (the host default silently matched and
@@ -56,7 +63,7 @@ build_dylib() {
     rm -rf "$objdir"    # stale objects from failed runs would double-link
     mkdir -p "$objdir"
     echo "==> $outdir/libstockfish_$name.dylib"
-    CMD="clang++ -std=c++17 -O3 -DNDEBUG $INC $compile_flags"
+    CMD="clang++ -std=c++17 -O3 -DNDEBUG $NET_FLAG $INC $compile_flags"
     export CMD objdir
     printf '%s\n' $SRCS "$REPO/shim/sf_shim.cpp" | \
         xargs -P 8 -I{} sh -c '$CMD -c "{}" -o "$objdir/$(echo "{}" | tr / _).o"'

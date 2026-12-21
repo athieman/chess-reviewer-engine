@@ -24,7 +24,9 @@ fi
 cd "$SF_SRC"
 SRC=src
 SRCS=$(find "$SRC" -name '*.cpp' ! -name 'main.cpp' ! -path '*/universal/*' | tr '\n' ' ')
-COMMON="-std=c++17 -O3 -DNDEBUG -I$SRC -I$SRC/nnue -I$SRC/syzygy"
+# NNUE_EMBEDDING_OFF: the net is supplied at runtime via sf_create's
+# net_file path; embedding it would bloat every static lib by ~98MB.
+COMMON="-std=c++17 -O3 -DNDEBUG -DNNUE_EMBEDDING_OFF -I$SRC -I$SRC/nnue -I$SRC/syzygy"
 OUT="$REPO/shim/build"
 mkdir -p "$OUT"
 
