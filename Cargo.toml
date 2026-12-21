@@ -1,0 +1,15 @@
+[package]
+name = "chess-analyzer-engine"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Chess analysis engine for the Chess Analyzer app: Stockfish 19 search and board authority behind a C shim, with move classification and plain-language explanations."
+
+[lib]
+name = "chess_analyzer_engine"
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+lto = "thin"
