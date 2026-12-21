@@ -1,12 +1,19 @@
 #!/bin/sh
-# Build Stockfish 19 + shim as TWO dylibs for the (b) runtime-dotprod option:
+# Build Stockfish 19 + shim as TWO dylibs per platform for the runtime
+# dotprod dispatch option:
 #   libstockfish_dp.dylib    — compiled with USE_NEON_DOTPROD (fast on A13+)
 #   libstockfish_base.dylib — baseline NEON (runs everywhere)
 # The Rust layer dlopens the one matching the CPU at runtime. Stockfish picks
 # SIMD at compile time, so a single binary cannot do this — hence two.
 #
-# SF_SRC points at a Stockfish source checkout; default ../stockfish-19 next
-# to this repo.
+# Platforms: host (dev/testing) plus iOS device and simulator slices for app
+# packaging, each in its own output directory:
+#   shim/build/                      host dylibs
+#   shim/build/ios_dev/              arm64 device dylibs
+#   shim/build/ios_sim/              arm64 simulator dylibs
+#
+# SF_SRC points at a Stockfish source checkout; default ../../stockfish-19
+# next to this repo.
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SF_SRC="${SF_SRC:-$REPO/../../stockfish-19}"
@@ -23,24 +30,70 @@ INC="-I$SRC -I$SRC/nnue -I$SRC/syzygy"
 OUT="$REPO/shim/build"
 mkdir -p "$OUT"
 
+# build_dylib <obj-suffix> <out-dir> <name> <compile flags...> -- <link flags...>
+# The link step needs the same -target/-isysroot as the compile step; passing
+# them separately keeps that explicit (the host default silently matched and
+# hid the bug until the iOS slices exposed it).
 build_dylib() {
-    name=$1; shift
-    objdir="$OUT/dylib_$name"
+    suffix=$1; outdir=$2; name=$3; shift 3
+    # Split args around the "--" separator: compile flags, then link flags.
+    compile_flags=""
+    link_flags=""
+    seen_sep=0
+    for arg in "$@"; do
+        if [ "$arg" = "--" ]; then
+            seen_sep=1
+            continue
+        fi
+        if [ "$seen_sep" -eq 0 ]; then
+            compile_flags="$compile_flags $arg"
+        else
+            link_flags="$link_flags $arg"
+        fi
+    done
+    mkdir -p "$outdir"
+    objdir="$OUT/dylib_$suffix"
     rm -rf "$objdir"    # stale objects from failed runs would double-link
     mkdir -p "$objdir"
-    echo "==> libstockfish_$name.dylib"
-    CMD="clang++ -std=c++17 -O3 -DNDEBUG $INC $*"
+    echo "==> $outdir/libstockfish_$name.dylib"
+    CMD="clang++ -std=c++17 -O3 -DNDEBUG $INC $compile_flags"
     export CMD objdir
     printf '%s\n' $SRCS "$REPO/shim/sf_shim.cpp" | \
         xargs -P 8 -I{} sh -c '$CMD -c "{}" -o "$objdir/$(echo "{}" | tr / _).o"'
-    clang++ -dynamiclib "$objdir"/*.o -o "$OUT/libstockfish_$name.dylib" \
+    # shellcheck disable=SC2086
+    clang++ -dynamiclib $link_flags "$objdir"/*.o -o "$outdir/libstockfish_$name.dylib" \
         -install_name "@rpath/libstockfish_$name.dylib"
-    echo "    -> $OUT/libstockfish_$name.dylib"
+    echo "    -> $outdir/libstockfish_$name.dylib"
 }
 
-# Host slices for development/testing. The iOS device/simulator dylibs use the
-# same flag sets with the iOS SDK at packaging time.
-build_dylib dp   -DUSE_NEON=8 -DUSE_NEON_DOTPROD -DUSE_POPCNT -march=armv8.2-a+dotprod -target arm64-apple-macos13.0
-build_dylib base -DUSE_NEON=8 -DUSE_POPCNT -target arm64-apple-macos13.0
+# Host slices for development/testing.
+build_dylib host_dp   "$OUT" dp \
+    -DUSE_NEON=8 -DUSE_NEON_DOTPROD -DUSE_POPCNT -march=armv8.2-a+dotprod -target arm64-apple-macos13.0 \
+    -- -target arm64-apple-macos13.0
+build_dylib host_base "$OUT" base \
+    -DUSE_NEON=8 -DUSE_POPCNT -target arm64-apple-macos13.0 \
+    -- -target arm64-apple-macos13.0
 
-ls -la "$OUT"/libstockfish_*.dylib
+# iOS slices for app packaging. Same flag sets as the host, with the iOS SDK.
+# The dotprod build would SIGILL on pre-A13 devices, which is exactly why the
+# Rust layer picks between them at runtime.
+if command -v xcrun >/dev/null 2>&1; then
+    SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+    DEV_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+    build_dylib ios_dev_dp   "$OUT/ios_dev" dp \
+        -DUSE_NEON=8 -DUSE_NEON_DOTPROD -DUSE_POPCNT -march=armv8.2-a+dotprod -target arm64-apple-ios16.0 -isysroot "$DEV_SDK" \
+        -- -target arm64-apple-ios16.0 -isysroot "$DEV_SDK"
+    build_dylib ios_dev_base "$OUT/ios_dev" base \
+        -DUSE_NEON=8 -DUSE_POPCNT -target arm64-apple-ios16.0 -isysroot "$DEV_SDK" \
+        -- -target arm64-apple-ios16.0 -isysroot "$DEV_SDK"
+    build_dylib ios_sim_dp   "$OUT/ios_sim" dp \
+        -DUSE_NEON=8 -DUSE_NEON_DOTPROD -DUSE_POPCNT -march=armv8.2-a+dotprod -target arm64-apple-ios16.0-simulator -isysroot "$SIM_SDK" \
+        -- -target arm64-apple-ios16.0-simulator -isysroot "$SIM_SDK"
+    build_dylib ios_sim_base "$OUT/ios_sim" base \
+        -DUSE_NEON=8 -DUSE_POPCNT -target arm64-apple-ios16.0-simulator -isysroot "$SIM_SDK" \
+        -- -target arm64-apple-ios16.0-simulator -isysroot "$SIM_SDK"
+else
+    echo "xcrun not found; skipping iOS dylib slices" >&2
+fi
+
+ls -la "$OUT"/libstockfish_*.dylib "$OUT"/ios_dev/*.dylib "$OUT"/ios_sim/*.dylib 2>/dev/null

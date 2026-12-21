@@ -93,34 +93,47 @@ fn variant_name() -> &'static str {
     "base"
 }
 
-fn dylib_dirs() -> Vec<std::path::PathBuf> {
-    let mut dirs = Vec::new();
-    if let Ok(dir) = std::env::var("CAE_SF_DYLIB_DIR") {
-        dirs.push(std::path::PathBuf::from(dir));
-    }
-    dirs.push(std::path::PathBuf::from(env!("SF_DYLIB_DIR")));
-    dirs
-}
-
-fn load() -> ShimApi {
-    let mut tried: Vec<String> = Vec::new();
+/// Candidate dylib references, in preference order:
+///   1. `$CAE_SF_DYLIB_DIR/{name}` — explicit override;
+///   2. `@rpath/{name}` — the iOS app bundle: dylibs live in Frameworks/ and
+///      Xcode puts @executable_path/Frameworks on the executable's rpath, so
+///      this resolves with zero app-side configuration (the dylibs' install
+///      names are @rpath-qualified);
+///   3. `{SF_DYLIB_DIR}/{name}` — the dev tree path baked in at compile time.
+fn dylib_candidates() -> Vec<String> {
     let variant = variant_name();
     let mut names = vec![format!("libstockfish_{variant}.dylib")];
     if variant != "base" {
         names.push("libstockfish_base.dylib".to_string());
     }
-    for dir in dylib_dirs() {
+    let mut out = Vec::new();
+    if let Ok(dir) = std::env::var("CAE_SF_DYLIB_DIR") {
         for name in &names {
-            let path = dir.join(name);
-            tried.push(path.display().to_string());
-            let c_path = CString::new(path.as_os_str().as_encoded_bytes())
-                .expect("dylib path has no interior NUL");
-            // SAFETY: dlopen with a NUL-terminated path; RTLD_NOW resolves
-            // all symbols eagerly so dlsym below cannot fail lazily.
-            let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
-            if !handle.is_null() {
-                return unsafe { build_api(handle) };
-            }
+            out.push(std::path::Path::new(&dir).join(name).display().to_string());
+        }
+    }
+    for name in &names {
+        out.push(format!("@rpath/{name}"));
+    }
+    for name in &names {
+        out.push(std::path::Path::new(env!("SF_DYLIB_DIR"))
+            .join(name)
+            .display()
+            .to_string());
+    }
+    out
+}
+
+fn load() -> ShimApi {
+    let mut tried: Vec<String> = Vec::new();
+    for path in dylib_candidates() {
+        tried.push(path.clone());
+        let c_path = CString::new(path.as_bytes()).expect("dylib path has no interior NUL");
+        // SAFETY: dlopen with a NUL-terminated path; RTLD_NOW resolves
+        // all symbols eagerly so dlsym below cannot fail lazily.
+        let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_NOW) };
+        if !handle.is_null() {
+            return unsafe { build_api(handle) };
         }
     }
     panic!(
