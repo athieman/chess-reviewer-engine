@@ -840,6 +840,30 @@ mod tests {
     }
 
     #[test]
+    fn chess960_positions_are_playable() {
+        // Chess960 support rides on Stockfish itself: the shim's Board must
+        // accept a 960 start position and generate its legal moves,
+        // including the immediate castle (verified against Stockfish's own
+        // move list — the geometry differs from standard chess).
+        let fen = "rnbbqrkn/pppppppp/8/8/8/8/PPPPPPPP/RNBBQKRN w KQkq - 0 1";
+        let board = crate::board::Board::from_fen(fen).expect("960 FEN must parse");
+        let legal = crate::san::legal_moves_with_san(&board);
+        assert_eq!(legal.len(), 20, "a 960 start position has 20 legal moves");
+        assert!(
+            legal.iter().any(|(_, san)| san == "O-O"),
+            "the immediate castle should be legal in this arrangement"
+        );
+
+        // And the analysis pipeline replays a game from a 960 start.
+        let replay = crate::analysis::pipeline::replay_san(
+            &["d4".to_string(), "d5".to_string()],
+            Some(fen),
+        );
+        assert!(replay.error_message.is_none(), "960 replay failed: {:?}", replay.error_message);
+        assert_eq!(replay.moves.len(), 2);
+    }
+
+    #[test]
     fn sparse_endgame_scores_stay_on_a_meaningful_scale() {
         // Regression: SF19 formats near-win internal scores through a
         // material-scaled transform that can emit absurd "centipawn"
