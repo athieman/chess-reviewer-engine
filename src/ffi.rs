@@ -1176,3 +1176,58 @@ mod tests {
         .is_err());
     }
 }
+
+#[cfg(test)]
+mod terminal_eval_tests {
+    use super::*;
+    use crate::analysis::pipeline::MATE_BASE;
+    use crate::engine::SearchBackend;
+
+    struct Noop;
+    impl AnalysisProgressListener for Noop {
+        fn on_progress(&self, _completed: u32, _total: u32) {}
+    }
+
+    /// Regression: the eval of the checkmating move itself must stay
+    /// decisive. A terminal position has nothing to search and the engine
+    /// once answered with a zero score, so the review's eval bar reset to
+    /// 50/50 on exactly the move that ended the game.
+    #[test]
+    fn mated_final_position_keeps_decisive_eval() {
+        let sans: Vec<String> = ["f3", "e5", "g4", "Qh4#"].iter().map(|s| s.to_string()).collect();
+        let analysis = analyze_game(None, sans, 100, Box::new(Noop)).expect("analysis");
+        let last = analysis.plies.last().expect("plies");
+        assert_eq!(last.san, "Qh4#");
+        // The delivering side (Black) stands at the top of the mate scale
+        // after the mating move, not at zero.
+        assert!(
+            last.eval_after_cp >= MATE_BASE,
+            "eval_after_cp = {}",
+            last.eval_after_cp
+        );
+    }
+
+    /// A stalemate reads as equal, with no best move — the search layer
+    /// decides terminal positions without consulting the engine.
+    #[test]
+    fn stalemate_search_reads_equal() {
+        let backend = SearchBackend::new(0, 0).expect("backend");
+        // Black Kh8 has no legal move and is not in check.
+        let out = backend
+            .search("7k/8/6Q1/8/8/8/8/K7 b - - 0 1", 100, 0, 0)
+            .expect("search");
+        assert_eq!(out.best_uci, "");
+        assert_eq!(out.score_cp, 0);
+    }
+
+    /// Checkmate reads as the worst score for the side to move.
+    #[test]
+    fn checkmate_search_reads_worst() {
+        let backend = SearchBackend::new(0, 0).expect("backend");
+        let out = backend
+            .search("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3", 100, 0, 0)
+            .expect("search");
+        assert_eq!(out.best_uci, "");
+        assert_eq!(out.score_cp, -MATE_BASE);
+    }
+}

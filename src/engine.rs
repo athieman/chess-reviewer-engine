@@ -14,6 +14,8 @@ use std::sync::OnceLock;
 // Shim entry points (resolved at runtime, see crate::shim_api)
 // ---------------------------------------------------------------------------
 
+use crate::analysis::pipeline::MATE_BASE;
+use crate::board::Board;
 use crate::shim_api::{api, SfLimits};
 
 // ---------------------------------------------------------------------------
@@ -98,6 +100,25 @@ impl SearchBackend {
     /// field). Returns None only on bad arguments; a search that finds
     /// nothing reports an empty `best_uci`.
     pub fn search(&self, fen: &str, movetime_ms: u64, depth: i32, nodes: u64) -> Option<SearchOutcome> {
+        // Terminal position: there is nothing to search, and the engine
+        // answers with an empty best move and a zero score — which reads
+        // as a NEUTRAL evaluation (the review eval bar used to reset to
+        // 50/50 on the very move that ended the game). Derive the eval
+        // instead, on the same ±MATE_BASE scale the pipeline normalises
+        // to: checkmate is the worst score for the side to move, stalemate
+        // is equal.
+        let board = Board::from_fen(fen).ok()?;
+        let status = board.status();
+        if status.is_game_over() {
+            return Some(SearchOutcome {
+                best_uci: String::new(),
+                score_cp: if status.checkmate { -MATE_BASE } else { 0 },
+                mate_in: 0,
+                depth: 0,
+                nodes: 0,
+                time_ms: 0,
+            });
+        }
         let fen_c = CString::new(fen.as_bytes()).ok()?;
         let limits = SfLimits {
             movetime_ms,
