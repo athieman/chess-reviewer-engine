@@ -1,6 +1,6 @@
-# chess-analyzer-engine
+# chess-reviewer-engine
 
-[![CI](https://github.com/athieman/chess-analyzer-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/athieman/chess-analyzer-engine/actions/workflows/ci.yml)
+[![CI](https://github.com/athieman/chess-reviewer-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/athieman/chess-reviewer-engine/actions/workflows/ci.yml)
 
 Chess analysis engine for the Chess Analyzer iOS app. **Stockfish 19** is the
 single chess authority — search, move generation, legality, attacks, and game
