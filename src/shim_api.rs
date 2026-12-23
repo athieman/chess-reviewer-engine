@@ -95,11 +95,14 @@ fn variant_name() -> &'static str {
 
 /// Candidate dylib references, in preference order:
 ///   1. `$CAE_SF_DYLIB_DIR/{name}` — explicit override;
-///   2. `@rpath/{name}` — the iOS app bundle: dylibs live in Frameworks/ and
-///      Xcode puts @executable_path/Frameworks on the executable's rpath, so
-///      this resolves with zero app-side configuration (the dylibs' install
-///      names are @rpath-qualified);
-///   3. `{SF_DYLIB_DIR}/{name}` — the dev tree path baked in at compile time.
+///   2. `@executable_path/Frameworks/Stockfish{V}.framework/Stockfish{V}` —
+///      the App Store shape: ASC rejects bundles whose Frameworks/ holds
+///      loose dylibs (ITMS-90426 and friends), so the app wraps each
+///      dylib in a framework;
+///   3. `@rpath/{name}` — dev/simulator bundles: loose dylibs in
+///      Frameworks/, resolved through Xcode's rpath (install names are
+///      @rpath-qualified);
+///   4. `{SF_DYLIB_DIR}/{name}` — the dev tree path baked in at compile time.
 fn dylib_candidates() -> Vec<String> {
     let variant = variant_name();
     let mut names = vec![format!("libstockfish_{variant}.dylib")];
@@ -112,6 +115,12 @@ fn dylib_candidates() -> Vec<String> {
             out.push(std::path::Path::new(&dir).join(name).display().to_string());
         }
     }
+    // Framework-wrapped copies first (the App Store bundle shape), then the
+    // loose @rpath names (development builds).
+    for name in &names {
+        let framework = framework_name(name);
+        out.push(format!("@executable_path/Frameworks/{framework}.framework/{framework}"));
+    }
     for name in &names {
         out.push(format!("@rpath/{name}"));
     }
@@ -120,6 +129,18 @@ fn dylib_candidates() -> Vec<String> {
             .join(name)
             .display()
             .to_string());
+    }
+    out
+}
+
+/// `libstockfish_dp.dylib` -> `StockfishDP`: the framework name the app
+/// bundle wraps each dylib in for App Store distribution.
+fn framework_name(dylib: &str) -> String {
+    let stem = dylib.trim_start_matches("libstockfish_").trim_end_matches(".dylib");
+    let mut out = String::from("Stockfish");
+    for mut c in stem.chars() {
+        if c == '_' { c = '-'; }
+        out.push(c.to_ascii_uppercase());
     }
     out
 }
