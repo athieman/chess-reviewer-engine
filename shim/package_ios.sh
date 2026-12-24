@@ -4,7 +4,7 @@
 #       plus the dotprod/base Stockfish dylib pair (Xcode embeds and signs
 #       the dylibs; the Rust layer dlopens them via @rpath at runtime)
 #   target/ios/swift/                            — UniFFI Swift bindings
-#       (chess_analyzer_engine.swift, chess_analyzer_engineFFI.h,
+#       (chess_reviewer_engine.swift, chess_analyzer_engineFFI.h,
 #        chess_analyzer_engineFFI.modulemap)
 #
 # Requirements: Xcode (iOS SDKs), the Rust iOS targets
@@ -115,6 +115,13 @@ cargo run --release --features bindgen-tool --bin chess-analyzer-uniffi-bindgen 
     --library target/release/libchess_analyzer_engine.dylib \
     --language swift \
     --out-dir target/ios/swift
+
+# The app stages the bindings under the rebranded name; the generator
+# derives file names from the (unchanged) crate name, so rename the
+# output. The FFI header/modulemap keep their crate-derived names —
+# the app expects those as-is.
+mv target/ios/swift/chess_analyzer_engine.swift \
+   target/ios/swift/chess_reviewer_engine.swift
 
 echo ""
 echo "Done:"
