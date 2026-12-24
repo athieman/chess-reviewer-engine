@@ -1,6 +1,6 @@
 #!/bin/sh
 # Package the iOS artifacts for the Chess Analyzer app:
-#   target/ios/ChessAnalyzerEngine.xcframework  — per-slice static Rust lib
+#   target/ios/ChessReviewerEngine.xcframework  — per-slice static Rust lib
 #       plus the dotprod/base Stockfish dylib pair (Xcode embeds and signs
 #       the dylibs; the Rust layer dlopens them via @rpath at runtime)
 #   target/ios/swift/                            — UniFFI Swift bindings
@@ -32,7 +32,7 @@ else
     cargo build --release --target aarch64-apple-ios-sim --lib
 fi
 
-XCFW="$REPO/target/ios/ChessAnalyzerEngine.xcframework"
+XCFW="$REPO/target/ios/ChessReviewerEngine.xcframework"
 rm -rf "$XCFW"
 mkdir -p "$XCFW/ios-arm64-simulator"
 
