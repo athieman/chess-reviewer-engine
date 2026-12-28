@@ -355,19 +355,16 @@ fn pin_or_skewer_phrase(
 
     // Relative pins and skewers: walk the moved slider's rays for the first
     // enemy piece beyond `to`. A more valuable piece behind it means a pin;
-    // a less valuable one behind a queen means a skewer.
+    // a less valuable one behind a queen means a skewer. Each piece type
+    // walks ONLY its own rays — a bishop "skewering" along a file or rank
+    // it does not attack is a hallucination (it happened: Bxa1 with the
+    // enemy queen on a file through a1 was reported as a skewer).
+    let diagonals = &[(1, 1), (1, -1), (-1, 1), (-1, -1)][..];
+    let orthogonals = &[(1, 0), (-1, 0), (0, 1), (0, -1)][..];
     let directions: &[(i32, i32)] = match moved.kind {
-        PieceType::Bishop | PieceType::Queen => &[
-            (1, 1),
-            (1, -1),
-            (-1, 1),
-            (-1, -1),
-            (1, 0),
-            (-1, 0),
-            (0, 1),
-            (0, -1),
-        ],
-        PieceType::Rook => &[(1, 0), (-1, 0), (0, 1), (0, -1)],
+        PieceType::Bishop => diagonals,
+        PieceType::Rook => orthogonals,
+        PieceType::Queen => &[(1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)],
         _ => &[],
     };
 
@@ -553,6 +550,28 @@ mod tests {
         // rook on e8 behind it: a skewer.
         let p = phrase("4r1k1/8/8/4q3/8/8/8/R4K2 w - - 0 1", "a1e1");
         assert_eq!(p.as_deref(), Some("skewers the queen"));
+    }
+
+    #[test]
+    fn bishop_does_not_claim_a_skewer_along_a_non_diagonal_ray() {
+        // Regression: Bxa1 takes the rook on a1 (the queen on d1 recaptures,
+        // so no "wins the exchange" claim). The queen sits on RANK 1 through
+        // a1, not on the bishop's diagonal, so there is no skewer -- yet the
+        // ray walk used to scan the bishop's file/rank rays too and claimed
+        // "skewers the queen" with the rook on g1 as the anchor.
+        let p = phrase("4k3/8/5B2/8/8/8/7K/r2q2r1 w - - 0 1", "f6a1");
+        assert_eq!(p, None);
+    }
+
+    #[test]
+    fn bishop_does_not_claim_a_pin_along_a_non_diagonal_ray() {
+        // Same geometry, pin flavour: the bishop on d4 recaptures on a1, so
+        // no "wins the exchange" claim; along RANK 1 the knight on c1 sits
+        // in front of the queen on f1, and the old ray walk claimed "pins
+        // the knight to the queen" through a bishop that does not attack
+        // along ranks at all.
+        let p = phrase("4k3/8/8/8/3b4/2B5/7K/r1n2q2 w - - 0 1", "c3a1");
+        assert_eq!(p, None);
     }
 
     #[test]
