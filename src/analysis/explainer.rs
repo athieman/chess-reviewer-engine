@@ -5,6 +5,14 @@
 //! keeps the advantage, ...) based on the evaluation gap and the move's shape.
 //! Nothing pretends to deep positional understanding.
 
+/// Is the turnaround story literally true: the side was LOSING before this
+/// move (the position after the played move is negative for the mover) and
+/// the best move puts them OVER 50% to win (a positive evaluation)? Only
+/// then may an explanation say the move "turns the game around".
+fn was_losing_and_now_winning(ctx: &ExplanationContext) -> bool {
+    ctx.eval_best_cp > 0 && ctx.eval_played_cp.is_some_and(|cp| cp < 0)
+}
+
 /// Everything the explainer needs to describe why the engine's best move is
 /// best. All evaluations are centipawns from the mover's perspective; mates
 /// are normalised to ±9000+.
@@ -160,7 +168,7 @@ pub fn explain_best_move(ctx: &ExplanationContext) -> String {
     } else if let Some(tactic) = &ctx.tactic {
         // A named tactic beats any generic reasoning.
         tactic.clone()
-    } else if ctx.best_san.ends_with('+') && loss >= 150 && ctx.eval_best_cp >= 0 {
+    } else if ctx.best_san.ends_with('+') && loss >= 150 && was_losing_and_now_winning(ctx) {
         "gives check to seize the initiative and turn the game around".to_string()
     } else if ctx.best_san.ends_with('+') {
         "gives check to keep the initiative".to_string()
@@ -173,8 +181,14 @@ pub fn explain_best_move(ctx: &ExplanationContext) -> String {
     } else if loss >= 400 && (is_capture || is_promotion) {
         "punishes the mistake and wins material or the game".to_string()
     } else if loss >= 400 {
-        // A quiet best move cannot claim a material win.
-        "punishes the mistake and turns the game around".to_string()
+        // A quiet best move cannot claim a material win — and "turns the
+        // game around" only when the story is literally true: the side was
+        // losing before this move and the move puts it over 50%.
+        if was_losing_and_now_winning(ctx) {
+            "punishes the mistake and turns the game around".to_string()
+        } else {
+            "punishes the mistake".to_string()
+        }
     } else if is_capture && loss >= 120 {
         "wins material with the capture".to_string()
     } else if is_promotion && loss >= 120 {
@@ -350,6 +364,30 @@ mod tests {
         assert!(text.contains("Bxf7"), "{text}");
         assert!(!text.to_lowercase().contains("centipawn"), "{text}");
         assert!(!text.contains('0'), "no figures allowed: {text}");
+    }
+
+    #[test]
+    fn turnaround_claim_requires_losing_before_and_winning_after() {
+        // Losing before the move (the played move left the mover worse off)
+        // and the best move over 50%: the claim is literally true.
+        let text = explain_best_move(&ctx("Nf3", 60, Some(-400), 20, "Qd3"));
+        assert!(text.contains("turns the game around"), "{text}");
+        // The best move still leaves the mover at or below 50%: no claim.
+        let text = explain_best_move(&ctx("Nf3", 0, Some(-500), 20, "Qd3"));
+        assert!(!text.contains("turns the game around"), "{text}");
+        assert!(text.contains("punishes the mistake"), "{text}");
+    }
+
+    #[test]
+    fn checking_turnaround_claim_requires_losing_before() {
+        // Down before the move, check recovers: the full claim stands.
+        let text = explain_best_move(&ctx("Qh5+", 60, Some(-200), 20, "Qd3"));
+        assert!(text.contains("turn the game around"), "{text}");
+        // Not losing before the move: the check only keeps the initiative —
+        // there is nothing to turn around.
+        let text = explain_best_move(&ctx("Qh5+", 300, Some(100), 20, "Qd3"));
+        assert!(!text.contains("turn the game around"), "{text}");
+        assert!(text.contains("keep the initiative"), "{text}");
     }
 
     #[test]
