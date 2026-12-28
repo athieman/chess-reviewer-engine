@@ -61,6 +61,13 @@ pub const BRILLIANT_MAX_OPPONENT_GAIN_CP: i32 = 0;
 pub const WIN_LOSS_SWING_FROM_CP: i32 = 200;
 pub const WIN_LOSS_SWING_TO_CP: i32 = -200;
 
+/// A move that leaves the mover still clearly winning (evaluation after the
+/// move >= this) cannot be a blunder: it caps at Mistake. The win share
+/// saturates at this level — a "blunder" label there contradicts the 100%
+/// win chance shown everywhere else — so the raw-loss band alone must not
+/// cry blunder while the position is still commanding.
+pub const STILL_WINNING_EVAL_AFTER_CP: i32 = 200;
+
 /// Classify a played move from its centipawn loss and context.
 ///
 /// - `loss_cp`: centipawns lost versus the engine's best evaluation.
@@ -95,6 +102,10 @@ pub fn classify_move(
         ..=GOOD_MAX_CP_LOSS => MoveClassification::Good,
         ..=INACCURACY_MAX_CP_LOSS => MoveClassification::Inaccuracy,
         ..=MISTAKE_MAX_CP_LOSS => MoveClassification::Mistake,
+        // A large loss from a huge advantage that SURVIVES the move caps at
+        // Mistake: the position is still clearly winning, so "blunder"
+        // would contradict the win share the UI displays.
+        _ if eval_after_cp >= STILL_WINNING_EVAL_AFTER_CP => MoveClassification::Mistake,
         _ => MoveClassification::Blunder,
     }
 }
@@ -139,6 +150,31 @@ mod tests {
         assert_eq!(classify_move(151, false, false, 0, 0), MoveClassification::Mistake);
         assert_eq!(classify_move(300, false, false, 0, 0), MoveClassification::Mistake);
         assert_eq!(classify_move(301, false, false, 0, 0), MoveClassification::Blunder);
+    }
+
+    #[test]
+    fn a_blunder_must_lose_the_win() {
+        // Enormous raw loss, but the position after the move is still
+        // clearly winning: the win share reads ~100%, so "blunder" would
+        // contradict it — the verdict caps at Mistake.
+        assert_eq!(
+            classify_move(450, false, false, 2100, 1650),
+            MoveClassification::Mistake
+        );
+        // Mate-scale advantages survive the move too: never a blunder.
+        assert_eq!(
+            classify_move(8500, false, false, 9000, 8990),
+            MoveClassification::Mistake
+        );
+        // The loss crosses out of the clearly-winning band: a real blunder.
+        assert_eq!(
+            classify_move(450, false, false, 500, 100),
+            MoveClassification::Blunder
+        );
+        assert_eq!(
+            classify_move(450, false, false, 250, -50),
+            MoveClassification::Blunder
+        );
     }
 
     #[test]
