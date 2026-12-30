@@ -1,0 +1,58 @@
+{
+  "name": "brilliant_necessary_and_sound",
+  "moves": [
+    {
+      "uci": "g1f3",
+      "san": "Nf3"
+    },
+    {
+      "uci": "d5e4",
+      "san": "dxe4"
+    }
+  ],
+  "fens": [
+    "rnbqkbnr/pp3ppp/8/3p4/4N3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+    "rnbqkbnr/pp3ppp/8/3p4/4N3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+    "rnbqkbnr/pp3ppp/8/8/3p4/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3"
+  ],
+  "evals": [
+    {
+      "best_uci": "g1f3",
+      "best_san": "Nf3",
+      "best_score_cp": 20,
+      "depth": 10,
+      "second_best_margin_cp": 150
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": -30,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 5,
+      "depth": 10,
+      "second_best_margin_cp": null
+    }
+  ],
+  "expected": {
+    "classifications": [
+      "brilliant",
+      "excellent"
+    ],
+    "accuracy_white": 100.0,
+    "accuracy_black": 100.0,
+    "key_moments": [
+      {
+        "ply": 1,
+        "san": "Nf3",
+        "classification": "brilliant",
+        "win_swing_pct": 0.8319
+      }
+    ],
+    "theory_deviation_ply": null
+  }
+}

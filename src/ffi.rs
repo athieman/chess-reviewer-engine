@@ -686,6 +686,7 @@ pub fn analyze_game(
                 best_san: None,
                 best_score_cp: 0,
                 depth: 0,
+                second_best_margin_cp: None,
             });
             listener.on_progress((index + 1) as u32, total as u32);
             continue;
@@ -717,6 +718,7 @@ pub fn analyze_game(
                 best_san,
                 best_score_cp: normalize_score(out.score_cp, out.mate_in),
                 depth: out.depth,
+                second_best_margin_cp: None,
             };
             crate::analysis::position_cache::with_cache(|cache| {
                 cache.put(&cache_key, evaluation.clone())
@@ -728,6 +730,41 @@ pub fn analyze_game(
     }
 
     crate::analysis::position_cache::with_cache(|cache| cache.save());
+
+    // Brilliant necessity pass: only positions whose engine-best move
+    // already has the brilliant SHAPE (quiet piece sacrifice, sound after
+    // the opponent's best reply) pay for a second, restricted search. It
+    // searches every legal move EXCEPT the best, so the outcome is the
+    // position's second-best score; the margin between the two decides
+    // whether the sacrifice was necessary (Brilliant) or merely preferred
+    // (Best). Brilliant-shaped positions are rare, so the extra cost is
+    // negligible — and it deliberately runs AFTER the cache save, since the
+    // margin is a property of the position+best-move pair, not of the
+    // cached evaluation.
+    for index in crate::analysis::pipeline::brilliant_candidate_positions(
+        &analyzed, &replay.fens, &evals,
+    ) {
+        let fen = replay.fens[index].clone();
+        let best_uci = evals[index].best_uci.clone();
+        let Ok(board) = Board::from_fen(&fen) else { continue };
+        let alternatives: Vec<String> = legal_moves_with_san(&board)
+            .into_iter()
+            .map(|(mv, _)| mv.to_uci())
+            .filter(|uci| *uci != best_uci)
+            .collect();
+        let margin = if alternatives.is_empty() {
+            // The best move is the only legal move: necessity is trivial.
+            crate::analysis::pipeline::NO_ALTERNATIVE_MARGIN_CP
+        } else {
+            match search.search_moves(&fen, movetime_ms, &alternatives) {
+                Some(out) => {
+                    evals[index].best_score_cp - normalize_score(out.score_cp, out.mate_in)
+                }
+                None => continue,
+            }
+        };
+        evals[index].second_best_margin_cp = Some(margin);
+    }
 
     // Stamp the analysis with the engine's build fingerprint as well as the
     // version, so clients can recognise analyses produced by a different
@@ -1090,6 +1127,34 @@ mod tests {
         // The '+' separates the version from the engine pin; analyses and
         // caches compare whole stamps.
         assert!(stamp.contains('+'), "{stamp}");
+    }
+
+    #[test]
+    fn search_moves_restricted_to_the_given_list() {
+        // sf_search_moves searches exactly the given root moves, so it can
+        // report a position's second best: restrict to every legal move
+        // except the full search's best.
+        let backend = SearchBackend::new(0, 1).expect("engine loads");
+        let full = backend.search(STARTPOS, 200, 0, 0).expect("search");
+        let board = Board::from_fen(STARTPOS).expect("board");
+        let others: Vec<String> = legal_moves_with_san(&board)
+            .into_iter()
+            .map(|(mv, _)| mv.to_uci())
+            .filter(|uci| *uci != full.best_uci)
+            .collect();
+        assert!(!others.is_empty());
+        let second = backend
+            .search_moves(STARTPOS, 200, &others)
+            .expect("restricted search");
+        // The excluded move never wins, and the second-best never scores
+        // above the best.
+        assert_ne!(second.best_uci, full.best_uci);
+        assert!(second.score_cp <= full.score_cp);
+        // Restricting to just the best move reproduces the full search.
+        let only = backend
+            .search_moves(STARTPOS, 200, &[full.best_uci.clone()])
+            .expect("restricted search");
+        assert_eq!(only.best_uci, full.best_uci);
     }
 
     #[test]

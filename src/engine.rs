@@ -5,7 +5,7 @@
 //! the FFI layer serialises access with a mutex (mirroring the engine this
 //! replaces). `stop` may be called from another thread while a search runs.
 
-use std::ffi::{c_int, c_void, CString};
+use std::ffi::{c_char, c_int, c_void, CString};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -126,6 +126,51 @@ impl SearchBackend {
             nodes,
         };
         let out = (api().search_limits)(self.handle, fen_c.as_ptr(), limits);
+        let mut best = [0u8; 8];
+        for (dst, src) in best.iter_mut().zip(out.bestmove.iter()) {
+            *dst = *src as u8;
+        }
+        let best_uci = String::from_utf8_lossy(&best)
+            .trim_end_matches('\0')
+            .to_string();
+        Some(SearchOutcome {
+            best_uci,
+            score_cp: out.score_cp,
+            mate_in: out.mate_in,
+            depth: out.depth,
+            nodes: out.nodes,
+            time_ms: out.time_ms,
+        })
+    }
+
+    /// Blocking search restricted to `moves` (UCI): the engine considers
+    /// exactly these root moves, so the outcome is the strongest move
+    /// WITHIN the list. Passing every legal move except one yields the
+    /// position's second best. An empty list falls back to all legal moves
+    /// (Stockfish's behaviour for an empty searchmoves list).
+    pub fn search_moves(
+        &self,
+        fen: &str,
+        movetime_ms: u64,
+        moves: &[String],
+    ) -> Option<SearchOutcome> {
+        let fen_c = CString::new(fen.as_bytes()).ok()?;
+        let limits = SfLimits {
+            movetime_ms,
+            depth: 0,
+            nodes: 0,
+        };
+        let move_cs: Vec<CString> =
+            moves.iter().filter_map(|m| CString::new(m.as_bytes()).ok()).collect();
+        let move_ptrs: Vec<*const c_char> =
+            move_cs.iter().map(|c| c.as_ptr()).collect();
+        let out = (api().search_moves)(
+            self.handle,
+            fen_c.as_ptr(),
+            limits,
+            move_ptrs.as_ptr(),
+            move_ptrs.len() as c_int,
+        );
         let mut best = [0u8; 8];
         for (dst, src) in best.iter_mut().zip(out.bestmove.iter()) {
             *dst = *src as u8;

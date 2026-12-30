@@ -14,6 +14,7 @@
 #include "types.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -162,9 +163,15 @@ SFSearchResult sf_search(void* p, const char* fen, unsigned long long movetime_m
     return sf_search_limits(p, fen, limits);
 }
 
-SFSearchResult sf_search_limits(void* p, const char* fen, SFLimits limits) {
+namespace {
+
+/// Core search shared by sf_search_limits and sf_search_moves: sets the
+/// position, runs go(), waits, and translates the result. A non-empty
+/// `searchmoves` whitelists the root moves (LimitsType::searchmoves);
+/// Stockfish falls back to every legal move when the list ends up empty.
+SFSearchResult search_core(ShimEngine* shim, const char* fen, SFLimits limits,
+                           const std::vector<std::string>& searchmoves) {
     SFSearchResult out{};
-    auto* shim = static_cast<ShimEngine*>(p);
     if (!shim || !shim->engine || !fen) return out;
 
     {
@@ -193,6 +200,12 @@ SFSearchResult sf_search_limits(void* p, const char* fen, SFLimits limits) {
     // makes time management compute elapsed time against the epoch and
     // the search never terminates. Mirror what UCIEngine::go does.
     lim.startTime = now();
+    // Lowercase: Stockfish's UCIEngine::to_move matches lowercase UCI.
+    for (std::string m : searchmoves) {
+        std::transform(m.begin(), m.end(), m.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        lim.searchmoves.push_back(std::move(m));
+    }
 #ifdef SF_SHIM_DEBUG
     auto t0 = std::chrono::steady_clock::now();
 #endif
@@ -215,6 +228,24 @@ SFSearchResult sf_search_limits(void* p, const char* fen, SFLimits limits) {
     out.time_ms = shim->time_ms;
     if (shim->haveScore) extract(shim->score, out);
     return out;
+}
+
+}  // namespace
+
+SFSearchResult sf_search_limits(void* p, const char* fen, SFLimits limits) {
+    return search_core(static_cast<ShimEngine*>(p), fen, limits, {});
+}
+
+SFSearchResult sf_search_moves(void* p, const char* fen, SFLimits limits,
+                               const char* const* moves, int move_count) {
+    std::vector<std::string> searchmoves;
+    if (moves && move_count > 0) {
+        searchmoves.reserve(move_count);
+        for (int i = 0; i < move_count; ++i) {
+            if (moves[i] && moves[i][0]) searchmoves.emplace_back(moves[i]);
+        }
+    }
+    return search_core(static_cast<ShimEngine*>(p), fen, limits, searchmoves);
 }
 
 void sf_stop(void* p) {

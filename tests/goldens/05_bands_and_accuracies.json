@@ -1,0 +1,122 @@
+{
+  "name": "loss_bands_wpa_accuracy_key_moments",
+  "moves": [
+    {
+      "uci": "a2a3",
+      "san": "a3"
+    },
+    {
+      "uci": "b2b3",
+      "san": "b3"
+    },
+    {
+      "uci": "c2c3",
+      "san": "c3"
+    },
+    {
+      "uci": "d2d3",
+      "san": "d3"
+    },
+    {
+      "uci": "e2e3",
+      "san": "e3"
+    },
+    {
+      "uci": "b2b4",
+      "san": "b4"
+    }
+  ],
+  "fens": [
+    "f0 w - - 0 1",
+    "f1 b - - 0 1",
+    "f2 w - - 0 1",
+    "f3 b - - 0 1",
+    "f4 w - - 0 1",
+    "f5 b - - 0 1",
+    "f6 w - - 0 1"
+  ],
+  "evals": [
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 30,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": -5,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 55,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 45,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 155,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "b2b4",
+      "best_san": null,
+      "best_score_cp": 245,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": -245,
+      "depth": 10,
+      "second_best_margin_cp": null
+    }
+  ],
+  "expected": {
+    "classifications": [
+      "excellent",
+      "good",
+      "inaccuracy",
+      "mistake",
+      "blunder",
+      "best"
+    ],
+    "accuracy_white": 66.482,
+    "accuracy_black": 82.5564,
+    "key_moments": [
+      {
+        "ply": 5,
+        "san": "e3",
+        "classification": "blunder",
+        "win_swing_pct": -31.9896
+      },
+      {
+        "ply": 4,
+        "san": "d3",
+        "classification": "mistake",
+        "win_swing_pct": -16.3798
+      },
+      {
+        "ply": 3,
+        "san": "c3",
+        "classification": "inaccuracy",
+        "win_swing_pct": -8.3135
+      }
+    ],
+    "theory_deviation_ply": null
+  }
+}

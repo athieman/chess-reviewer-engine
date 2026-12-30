@@ -22,10 +22,22 @@ const BOOK_TEXT: &str = include_str!("../../resources/opening_book.txt");
 /// Position-and-move membership: "position key|move uci".
 static BOOK: OnceLock<HashSet<String>> = OnceLock::new();
 
+/// Positions with at least one book continuation (theory positions).
+static BOOK_POSITIONS: OnceLock<HashSet<String>> = OnceLock::new();
+
 /// True when `move_uci` is a book move from the position described by
 /// `position_fen` (clock fields ignored).
 pub fn is_book_move(position_fen: &str, move_uci: &str) -> bool {
-    BOOK.get_or_init(|| build(false)).contains(&entry(position_fen, move_uci))
+    BOOK.get_or_init(|| build(false).0).contains(&entry(position_fen, move_uci))
+}
+
+/// True when the position is a THEORY position: at least one book line
+/// continues from it. A non-book move played from a theory position is the
+/// game's deviation from opening book (the "left theory" moment).
+pub fn is_book_position(position_fen: &str) -> bool {
+    BOOK_POSITIONS
+        .get_or_init(|| build(false).1)
+        .contains(&position_key(position_fen))
 }
 
 fn entry(position_fen: &str, move_uci: &str) -> String {
@@ -41,8 +53,10 @@ fn position_key(fen: &str) -> String {
 /// Parse the book. With `strict`, an illegal SAN aborts with an error (the
 /// test suite's mode); otherwise the offending line is skipped so a bad
 /// resource can never crash a running app — it just stops classifying.
-fn build(strict: bool) -> HashSet<String> {
+/// Returns (position-and-move entries, theory positions).
+fn build(strict: bool) -> (HashSet<String>, HashSet<String>) {
     let mut set = HashSet::new();
+    let mut positions = HashSet::new();
     for line in BOOK_TEXT.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -68,12 +82,13 @@ fn build(strict: bool) -> HashSet<String> {
                 break;
             };
             set.insert(entry(&board.fen(), &mv.to_uci()));
+            positions.insert(position_key(&board.fen()));
             // The book only ever contains legal moves (each line was validated
             // against generated legal moves), so this make cannot fail.
             board.make(mv).expect("legal book move");
         }
     }
-    set
+    (set, positions)
 }
 
 #[cfg(test)]
@@ -86,8 +101,11 @@ mod tests {
         // Strict build: panics if any SAN in any line is illegal in sequence.
         // The threshold only guards against catastrophic parsing loss; lines
         // share prefix positions, so entries deduplicate below lines×moves.
-        let set = build(true);
+        let (set, positions) = build(true);
         assert!(set.len() > 150, "book looks too small: {} entries", set.len());
+        assert!(!positions.is_empty());
+        // Every entry's position is a theory position by construction.
+        assert!(positions.contains(&position_key(STARTPOS)));
     }
 
     #[test]

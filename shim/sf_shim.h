@@ -68,6 +68,14 @@ SFSearchResult sf_search(void* engine, const char* fen, unsigned long long movet
 /// Blocking search with explicit limits (movetime, depth, soft nodes).
 SFSearchResult sf_search_limits(void* engine, const char* fen, SFLimits limits);
 
+/// Blocking search restricted to a list of root moves (UCI, lowercase or
+/// not). The engine searches exactly these moves and nothing else, so the
+/// returned best/score is the strongest move WITHIN the list — pass all
+/// legal moves except one to get the second-best of the position. An empty
+/// or NULL list searches every legal move (Stockfish's fallback).
+SFSearchResult sf_search_moves(void* engine, const char* fen, SFLimits limits,
+                               const char* const* moves, int move_count);
+
 /// Request the running search stop (sf_search then returns early).
 void sf_stop(void* engine);
 

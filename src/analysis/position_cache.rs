@@ -159,6 +159,10 @@ impl PositionCache {
                         best_san,
                         best_score_cp: score,
                         depth,
+                        // The second-best margin is not persisted: it is a
+                        // property of the position + best-move pair, and the
+                        // FFI layer re-derives it for brilliant candidates.
+                        second_best_margin_cp: None,
                     },
                     last_used_ms: last_used,
                 },
@@ -219,6 +223,7 @@ mod tests {
             best_san: Some("e4".into()),
             best_score_cp: score,
             depth: 20,
+            second_best_margin_cp: None,
         }
     }
 

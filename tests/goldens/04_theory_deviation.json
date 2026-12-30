@@ -1,0 +1,71 @@
+{
+  "name": "theory_deviation_first_move_out_of_book",
+  "moves": [
+    {
+      "uci": "e2e4",
+      "san": "e4"
+    },
+    {
+      "uci": "e7e5",
+      "san": "e5"
+    },
+    {
+      "uci": "g2g4",
+      "san": "g4"
+    }
+  ],
+  "fens": [
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+    "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+    "rnbqkbnr/pppp1ppp/8/4p3/4P3/6P1/PPPPP2P/RNBQKBNR b KQkq - 0 2"
+  ],
+  "evals": [
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 20,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 20,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "d2d4",
+      "best_san": null,
+      "best_score_cp": 50,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 400,
+      "depth": 10,
+      "second_best_margin_cp": null
+    }
+  ],
+  "expected": {
+    "classifications": [
+      "book",
+      "book",
+      "blunder"
+    ],
+    "accuracy_white": 41.4867,
+    "accuracy_black": null,
+    "key_moments": [
+      {
+        "ply": 3,
+        "san": "g4",
+        "classification": "blunder",
+        "win_swing_pct": -33.2962
+      }
+    ],
+    "theory_deviation_ply": 3
+  }
+}

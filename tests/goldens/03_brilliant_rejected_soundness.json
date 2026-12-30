@@ -1,0 +1,51 @@
+{
+  "name": "brilliant_rejected_only_equalises",
+  "moves": [
+    {
+      "uci": "g1f3",
+      "san": "Nf3"
+    },
+    {
+      "uci": "d5e4",
+      "san": "dxe4"
+    }
+  ],
+  "fens": [
+    "rnbqkbnr/pp3ppp/8/3p4/4N3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+    "rnbqkbnr/pp3ppp/8/3p4/4N3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+    "rnbqkbnr/pp3ppp/8/8/3p4/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3"
+  ],
+  "evals": [
+    {
+      "best_uci": "g1f3",
+      "best_san": "Nf3",
+      "best_score_cp": 20,
+      "depth": 10,
+      "second_best_margin_cp": 150
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 0,
+      "depth": 10,
+      "second_best_margin_cp": null
+    },
+    {
+      "best_uci": "x",
+      "best_san": null,
+      "best_score_cp": 5,
+      "depth": 10,
+      "second_best_margin_cp": null
+    }
+  ],
+  "expected": {
+    "classifications": [
+      "best",
+      "excellent"
+    ],
+    "accuracy_white": 96.2677,
+    "accuracy_black": 99.2705,
+    "key_moments": [],
+    "theory_deviation_ply": null
+  }
+}

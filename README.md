@@ -57,6 +57,34 @@ the Rust tests (`cargo test`) plus `tests/corpus.rs` (canonical perft sweep
 over 126 positions, engine sanity, end-to-end `analyze_game`) exercise the
 dylib path. Set `PERFT_DEEP=1` for the depth-5 perft sweep.
 
+`tests/golden_classification.rs` snapshots fully scripted games (moves,
+FENs, per-position evals) to `tests/goldens/*.json` and pins the resulting
+classifications, WPA accuracies, key moments, and theory deviation. Because
+the pipeline is pure, the snapshots are deterministic and machine-
+independent. After an INTENTIONAL classification change, regenerate and
+review the diff:
+
+```sh
+BLESS_GOLDEN=1 cargo test --test golden_classification
+```
+
+## Classification at a glance
+
+- **Bands** (`src/analysis/classification.rs`): centipawn-loss bands for
+  Excellent/Good/Inaccuracy/Mistake/Blunder, win-loss-swing and still-winning
+  overrides, and a strict Brilliant rule: a quiet engine-best move that
+  sacrifices a piece or more (≥300cp), stays ≥+20cp ahead after the
+  opponent's best reply, and beats the second-best move by ≥100cp (necessity,
+  measured by a restricted second search the pipeline runs for brilliant-
+  shaped positions only).
+- **Per-side accuracy** is win-proportion based (the mean win probability
+  thrown away per judged move, through `wpa_accuracy_percent`), like
+  chess.com. Per-move quality icons remain centipawn-based (`cp_loss`).
+- **Key moments** (`GameAnalysis.key_moments`): the top few judged moves by
+  win-probability swing, plus **theory deviation**
+  (`GameAnalysis.theory_deviation_ply`): the first move played out of book
+  from a book-covered position.
+
 ## Notes
 
 - Stockfish records the FEN en-passant square only when an ep capture is

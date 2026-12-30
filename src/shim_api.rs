@@ -59,6 +59,13 @@ pub struct ShimApi {
     pub create: extern "C" fn(*const c_char, c_int, c_int) -> *mut c_void,
     pub destroy: extern "C" fn(*mut c_void),
     pub search_limits: extern "C" fn(*mut c_void, *const c_char, SfLimits) -> SfSearchResult,
+    pub search_moves: extern "C" fn(
+        *mut c_void,
+        *const c_char,
+        SfLimits,
+        *const *const c_char,
+        c_int,
+    ) -> SfSearchResult,
     pub stop: extern "C" fn(*mut c_void),
     pub set_threads: extern "C" fn(*mut c_void, c_int),
     pub set_hash: extern "C" fn(*mut c_void, c_int),
@@ -93,7 +100,13 @@ fn variant_name() -> &'static str {
     "base"
 }
 
-/// Candidate dylib references, in preference order:
+/// Shared library extension for this platform.
+#[cfg(target_os = "android")]
+const DYLIB_EXT: &str = ".so";
+#[cfg(not(target_os = "android"))]
+const DYLIB_EXT: &str = ".dylib";
+
+/// Candidate dylib references, in preference order (macOS/iOS):
 ///   1. `$CAE_SF_DYLIB_DIR/{name}` — explicit override;
 ///   2. `@executable_path/Frameworks/Stockfish{V}.framework/Stockfish{V}` —
 ///      the App Store shape: ASC rejects bundles whose Frameworks/ holds
@@ -103,11 +116,18 @@ fn variant_name() -> &'static str {
 ///      Frameworks/, resolved through Xcode's rpath (install names are
 ///      @rpath-qualified);
 ///   4. `{SF_DYLIB_DIR}/{name}` — the dev tree path baked in at compile time.
+///
+/// On Android the Apple-specific shapes (@executable_path, @rpath,
+/// framework wrapping) do not exist; candidates are the override dir and
+/// the compile-time dir only:
+///   1. `$CAE_SF_DYLIB_DIR/{name}` — the app points this at the directory
+///      it extracted its bundled `libstockfish_*.so` files into;
+///   2. `{SF_DYLIB_DIR}/{name}` — the dev tree path baked in at compile time.
 fn dylib_candidates() -> Vec<String> {
     let variant = variant_name();
-    let mut names = vec![format!("libstockfish_{variant}.dylib")];
+    let mut names = vec![format!("libstockfish_{variant}{DYLIB_EXT}")];
     if variant != "base" {
-        names.push("libstockfish_base.dylib".to_string());
+        names.push(format!("libstockfish_base{DYLIB_EXT}"));
     }
     let mut out = Vec::new();
     if let Ok(dir) = std::env::var("CAE_SF_DYLIB_DIR") {
@@ -116,13 +136,16 @@ fn dylib_candidates() -> Vec<String> {
         }
     }
     // Framework-wrapped copies first (the App Store bundle shape), then the
-    // loose @rpath names (development builds).
-    for name in &names {
-        let framework = framework_name(name);
-        out.push(format!("@executable_path/Frameworks/{framework}.framework/{framework}"));
-    }
-    for name in &names {
-        out.push(format!("@rpath/{name}"));
+    // loose @rpath names (development builds). Apple-only bundle shapes.
+    #[cfg(not(target_os = "android"))]
+    {
+        for name in &names {
+            let framework = framework_name(name);
+            out.push(format!("@executable_path/Frameworks/{framework}.framework/{framework}"));
+        }
+        for name in &names {
+            out.push(format!("@rpath/{name}"));
+        }
     }
     for name in &names {
         out.push(std::path::Path::new(env!("SF_DYLIB_DIR"))
@@ -135,6 +158,7 @@ fn dylib_candidates() -> Vec<String> {
 
 /// `libstockfish_dp.dylib` -> `StockfishDP`: the framework name the app
 /// bundle wraps each dylib in for App Store distribution.
+#[cfg(not(target_os = "android"))]
 fn framework_name(dylib: &str) -> String {
     let stem = dylib.trim_start_matches("libstockfish_").trim_end_matches(".dylib");
     let mut out = String::from("Stockfish");
@@ -199,6 +223,7 @@ unsafe fn build_api(handle: *mut c_void) -> ShimApi {
         create: sym!("sf_create"),
         destroy: sym!("sf_destroy"),
         search_limits: sym!("sf_search_limits"),
+        search_moves: sym!("sf_search_moves"),
         stop: sym!("sf_stop"),
         set_threads: sym!("sf_set_threads"),
         set_hash: sym!("sf_set_hash"),

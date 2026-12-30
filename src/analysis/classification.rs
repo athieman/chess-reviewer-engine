@@ -43,18 +43,25 @@ pub const INACCURACY_MAX_CP_LOSS: i32 = 150;
 pub const MISTAKE_MAX_CP_LOSS: i32 = 300;
 
 /// A quiet best move must give up at least this much material (by FEN
-/// comparison) to count as "brilliant-like". 150 rather than a pawn's worth:
-/// an opponent sniping a free pawn is not a sacrifice, while an exchange
-/// sacrifice (rook for a minor, roughly 170-180) and full piece sacrifices
-/// all clear the bar. Brilliant should stay rare.
-pub const BRILLIANT_MATERIAL_SACRIFICE_CP: i32 = 150;
+/// comparison) to count as "brilliant-like". 300 is a full minor piece:
+/// an exchange sacrifice (rook for a minor, roughly 170-200) no longer
+/// clears the bar, only genuine piece/game sacrifices do — matching
+/// chess.com, where brilliants are rare and almost always real sacrifices.
+pub const BRILLIANT_MATERIAL_SACRIFICE_CP: i32 = 300;
 /// The position must not be worse than this (from the sacrificer's
 /// perspective) for a material-giving quiet best move to count as "brilliant".
 pub const BRILLIANT_MIN_EVAL_BEFORE_CP: i32 = -50;
-/// The opponent's best score after the sacrifice must stay at or below this
-/// (from their perspective) for the sacrifice to count as sound: at most
-/// even, never an edge.
-pub const BRILLIANT_MAX_OPPONENT_GAIN_CP: i32 = 0;
+/// After the sacrifice, the mover must still stand at least this much AHEAD
+/// (from the mover's perspective) against the opponent's best reply: the
+/// sacrifice must leave a real soundness cushion, not merely stay even. A
+/// sacrifice that only draws or equalises after best play is not brilliant.
+pub const BRILLIANT_MIN_EVAL_ADVANTAGE_AFTER_CP: i32 = 20;
+/// Necessity margin: the engine's best move must beat the position's
+/// second-best move by at least this much (centipawns) for the sacrifice to
+/// count as brilliant. Chess.com's brilliant demands the sacrifice was the
+/// only viable path; when an alternative sits within 100cp of the best,
+/// the sacrifice was a preference, not a necessity, and the move is Best.
+pub const BRILLIANT_MIN_SECOND_BEST_MARGIN_CP: i32 = 100;
 
 /// Losing a clearly winning position (>= this) and landing in a clearly
 /// losing one (<= this) is a blunder regardless of the raw loss size.
@@ -73,9 +80,10 @@ pub const STILL_WINNING_EVAL_AFTER_CP: i32 = 200;
 /// - `loss_cp`: centipawns lost versus the engine's best evaluation.
 /// - `is_engine_best`: the played move is the engine's top choice.
 /// - `brilliant_candidate`: the engine's best move is quiet (no capture,
-///   castling, or promotion) yet sacrifices material while the position
-///   stays sound — the sacrifice-like approximation of chess.com's
-///   "Brilliant". Computed by the pipeline from the FENs.
+///   castling, or promotion) yet sacrifices a piece or more while staying
+///   clearly sound, AND the position's second-best move is far enough behind
+///   that the sacrifice was necessary rather than a preference. Computed by
+///   the pipeline from the FENs and the second-best search.
 /// - `eval_before_cp` / `eval_after_cp`: evaluation before the move and
 ///   after it, from the mover's perspective (win/loss swing detection).
 pub fn classify_move(
@@ -120,6 +128,26 @@ pub fn accuracy_percent(for_cp_loss: i32) -> f64 {
     // 100 / (1 + (loss/250)^1.6): 0cp -> 100, 50 -> ~92.9, 100 -> ~81.3,
     // 200 -> ~59, 300 -> ~43.
     100.0 / (1.0 + (l / 250.0).powf(1.6))
+}
+
+/// Win percentage (0-100) for the side to move at a normalised engine
+/// evaluation (centipawns, mates on the ±MATE_BASE scale). A smooth logistic
+/// in the spirit of the win-probability charts everywhere else in the app:
+/// +100cp ≈ 58%, +300cp ≈ 73%, a mate score reads as 100/0.
+pub fn win_percent(eval_cp: i32) -> f64 {
+    50.0 + 50.0 * (eval_cp as f64 / 600.0).tanh()
+}
+
+/// Per-side accuracy from win-proportion losses: the mean fraction of win
+/// probability a side threw away per judged move (0 = perfect, 1 = threw
+/// away the whole game on average). Like chess.com, the loss that MATTERS
+/// is the win-probability loss — a 150cp slip from +8 reads as a smaller
+/// error than the same slip from equality. chess.com's exact formula is not
+/// public; this smooth monotone approximation lands a near-perfect game at
+/// ~98, a solid game at ~90, and a blunder-strewn one in the 50s-60s.
+pub fn wpa_accuracy_percent(mean_loss: f64) -> f64 {
+    let l = mean_loss.max(0.0);
+    100.0 / (1.0 + (l / 0.25).powf(1.2))
 }
 
 #[cfg(test)]
@@ -202,5 +230,38 @@ mod tests {
             previous = acc;
         }
         assert!((accuracy_percent(0) - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn win_percent_is_monotone_and_bounded() {
+        let mut previous = -1.0;
+        for eval in [-9000, -500, -100, 0, 100, 300, 9000] {
+            let w = win_percent(eval);
+            assert!(w > previous);
+            assert!((0.0..=100.0).contains(&w));
+            previous = w;
+        }
+        assert!((win_percent(0) - 50.0).abs() < 1e-9);
+        // A mate score reads as a won/lost game.
+        assert!(win_percent(9000) > 99.9);
+        assert!(win_percent(-9000) < 0.1);
+    }
+
+    #[test]
+    fn wpa_accuracy_is_monotone_and_bounded() {
+        let mut previous = 101.0;
+        for loss in [0.0, 0.01, 0.04, 0.1, 0.2, 0.5, 1.0] {
+            let acc = wpa_accuracy_percent(loss);
+            assert!(acc <= previous);
+            assert!(acc > 0.0);
+            assert!(acc <= 100.0);
+            previous = acc;
+        }
+        assert!((wpa_accuracy_percent(0.0) - 100.0).abs() < 1e-9);
+        // Negative input clamps like the cp curve's.
+        assert_eq!(wpa_accuracy_percent(-0.5), 100.0);
+        // Landmarks quoted in the docs: near-perfect ~98, solid ~90.
+        assert!(wpa_accuracy_percent(0.01) > 97.0);
+        assert!((88.0..92.0).contains(&wpa_accuracy_percent(0.04)));
     }
 }

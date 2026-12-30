@@ -6,8 +6,9 @@
 //! under test. The FFI layer feeds it real engine evaluations.
 
 use super::classification::{
-    accuracy_percent, classify_move, BRILLIANT_MATERIAL_SACRIFICE_CP,
-    BRILLIANT_MAX_OPPONENT_GAIN_CP, BRILLIANT_MIN_EVAL_BEFORE_CP, MoveClassification,
+    classify_move, wpa_accuracy_percent, win_percent, BRILLIANT_MATERIAL_SACRIFICE_CP,
+    BRILLIANT_MIN_EVAL_ADVANTAGE_AFTER_CP, BRILLIANT_MIN_EVAL_BEFORE_CP,
+    BRILLIANT_MIN_SECOND_BEST_MARGIN_CP, MoveClassification,
 };
 use super::explainer::{explain_best_move, explain_brilliant_move, ExplanationContext};
 use super::material::delta_for_mover;
@@ -48,7 +49,18 @@ pub struct PositionEvaluation {
     pub best_score_cp: i32,
     /// Completed search depth.
     pub depth: i32,
+    /// Centipawns by which the best move beats the position's second-best
+    /// move (best minus second-best). Filled by a restricted second search
+    /// for brilliant-shaped positions only; `None` means the second-best
+    /// was never searched, which disqualifies Brilliant (necessity cannot
+    /// be shown). [`NO_ALTERNATIVE_MARGIN_CP`] marks a position whose best
+    /// move is its only legal move.
+    pub second_best_margin_cp: Option<i32>,
 }
+
+/// Margin recorded when the engine's best move is the position's only legal
+/// move: there is no alternative, so necessity is trivially satisfied.
+pub const NO_ALTERNATIVE_MARGIN_CP: i32 = i32::MAX;
 
 /// A game move paired with its SAN.
 #[derive(Debug, Clone)]
@@ -94,12 +106,47 @@ pub struct GameAnalysis {
     /// Per-ply assessments, in order.
     pub plies: Vec<MoveAssessment>,
     /// Overall accuracy per side, in percent (None when no moves).
+    /// Win-proportion based: the mean win probability each side threw away
+    /// per judged move, mapped through [`wpa_accuracy_percent`].
     pub accuracy_white: Option<f64>,
     pub accuracy_black: Option<f64>,
     /// Classification counts per side, keyed by [`MoveClassification::as_str`].
     pub counts_white: HashMap<String, u32>,
     pub counts_black: HashMap<String, u32>,
+    /// The game's most decisive moves, ranked by win-probability swing
+    /// (biggest first). Inaccuracies, mistakes, blunders, and brilliants
+    /// qualify; book moves and routine good moves never do.
+    pub key_moments: Vec<KeyMoment>,
+    /// 1-based ply of the first deviation from opening-book theory: the
+    /// first move played OUT of book from a position the book covers.
+    /// None when the game never reached theory or stayed in it throughout.
+    pub theory_deviation_ply: Option<u32>,
 }
+
+/// One of the game's decisive moments, for "key moments" presentations.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeyMoment {
+    /// 1-based ply index in the game.
+    pub ply: u32,
+    /// The move's SAN.
+    pub san: String,
+    /// How the move was classified.
+    pub classification: MoveClassification,
+    /// Change in the MOVER's win probability, in percentage points (after
+    /// minus before). Negative = the move cost win probability; a brilliant
+    /// sacrifice typically shows a small positive swing (it was the only
+    /// path to hold or improve the position).
+    pub win_swing_pct: f64,
+}
+
+/// A key moment must move the win probability by at least this many
+/// percentage points to make the list — below that, even a labelled
+/// inaccuracy is noise. Brilliants always qualify.
+const KEY_MOMENT_MIN_SWING_PCT: f64 = 5.0;
+
+/// Cap on the key-moments list: enough to navigate a messy game, few enough
+/// to stay a highlight reel.
+const KEY_MOMENT_MAX: usize = 5;
 
 /// Result of replaying SAN moves: UCI moves plus the position *before* each
 /// move and the final position (`fens.count == moves.count + 1`).
@@ -169,6 +216,63 @@ fn side_to_move(fen: &str) -> &'static str {
         .unwrap_or("w")
 }
 
+/// The cheap half of brilliant detection for one ply: the engine's best
+/// move was played, it is quiet (not a capture, castle, or promotion), the
+/// opponent actually takes a piece or more within the two-ply window (so
+/// the sacrifice materialises), the mover is not already losing, and the
+/// mover still stands clearly AHEAD after the opponent's best reply (a
+/// real soundness cushion, not merely equality).
+///
+/// Necessity — the best move beating the second-best by a real margin — is
+/// deliberately NOT checked here: it needs an extra restricted search the
+/// FFI layer runs only for positions that pass this shape test (see
+/// [`brilliant_candidate_positions`]).
+fn brilliant_sacrifice_shape(
+    moves: &[AnalyzedMove],
+    fens: &[String],
+    evals: &[PositionEvaluation],
+    i: usize,
+) -> bool {
+    let before = &evals[i];
+    // The played move must be the engine's best, and the best must exist.
+    if before.best_uci.is_empty() || moves[i].uci != before.best_uci {
+        return false;
+    }
+    let san = &moves[i].san;
+    let quiet = !san.contains('x') && san != "O-O" && san != "O-O-O" && !san.contains('=');
+    if !quiet {
+        return false;
+    }
+    // Sacrifices only materialise after the opponent's capture, hence the
+    // two-ply material window.
+    if i + 2 >= fens.len() {
+        return false;
+    }
+    let Some(delta) = delta_for_mover(&fens[i], &fens[i + 2]) else {
+        return false;
+    };
+    delta <= -BRILLIANT_MATERIAL_SACRIFICE_CP
+        // The sacrificer must not already be losing...
+        && before.best_score_cp >= BRILLIANT_MIN_EVAL_BEFORE_CP
+        // ...and the sacrifice must leave a soundness cushion: after the
+        // opponent's best reply the mover is still clearly ahead.
+        && -evals[i + 1].best_score_cp >= BRILLIANT_MIN_EVAL_ADVANTAGE_AFTER_CP
+}
+
+/// Ply indices whose engine-best move has the brilliant SHAPE (quiet piece
+/// sacrifice, sound after best reply). The FFI layer runs the restricted
+/// second-best search for exactly these positions and records the margin on
+/// each evaluation; [`build_analysis`] then applies the necessity check.
+pub fn brilliant_candidate_positions(
+    moves: &[AnalyzedMove],
+    fens: &[String],
+    evals: &[PositionEvaluation],
+) -> Vec<usize> {
+    (0..moves.len())
+        .filter(|&i| brilliant_sacrifice_shape(moves, fens, evals, i))
+        .collect()
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -209,29 +313,18 @@ pub fn build_analysis(
 
         let is_best = !before.best_uci.is_empty() && moves[i].uci == before.best_uci;
 
-        // Brilliant approximation: the engine's best move is quiet (not a
-        // capture, castle, or promotion), the opponent's best reply still
-        // cannot equalise (the sacrifice is sound), and material is given up
-        // within the next two plies — i.e. the opponent actually takes, and
-        // the position stays sound. Sacrifices only materialise after the
-        // capture, hence the two-ply window.
+        // Brilliant approximation: the engine's best move is a quiet piece
+        // sacrifice that stays clearly sound (brilliant_sacrifice_shape),
+        // AND the sacrifice was NECESSARY: the position's second-best move
+        // trails the best by a real margin, so no safe alternative came
+        // close. The margin comes from a restricted second search the FFI
+        // layer runs only for brilliant-shaped positions; without it
+        // (None) necessity cannot be shown and the move stays Best.
         let mut brilliant_candidate = false;
-        if is_best && i + 2 < fens.len() {
-            let san = &moves[i].san;
-            let quiet = !san.contains('x') && san != "O-O" && san != "O-O-O" && !san.contains('=');
-            if quiet {
-                if let Some(delta) = delta_for_mover(&fens[i], &fens[i + 2]) {
-                    if delta <= -BRILLIANT_MATERIAL_SACRIFICE_CP
-                        // The sacrificer must not already be losing...
-                        && eval_before_cp >= BRILLIANT_MIN_EVAL_BEFORE_CP
-                        // ...and the sacrifice must be sound: the opponent's
-                        // best evaluation at the next position stays small.
-                        && after.best_score_cp <= BRILLIANT_MAX_OPPONENT_GAIN_CP
-                    {
-                        brilliant_candidate = true;
-                    }
-                }
-            }
+        if brilliant_sacrifice_shape(moves, &fens, &evals, i) {
+            brilliant_candidate = before
+                .second_best_margin_cp
+                .is_some_and(|margin| margin >= BRILLIANT_MIN_SECOND_BEST_MARGIN_CP);
         }
 
         // Opening-theory moves carry the Book label instead of a quality
@@ -345,8 +438,8 @@ pub fn build_analysis(
     // Accuracy and classification counts per side.
     let mut counts_white: HashMap<String, u32> = HashMap::new();
     let mut counts_black: HashMap<String, u32> = HashMap::new();
-    let mut losses_w: Vec<i32> = Vec::new();
-    let mut losses_b: Vec<i32> = Vec::new();
+    let mut losses_w: Vec<f64> = Vec::new();
+    let mut losses_b: Vec<f64> = Vec::new();
     for ply in &plies {
         let counts = if ply.color == "w" {
             &mut counts_white
@@ -361,24 +454,76 @@ pub fn build_analysis(
         if ply.classification == Some(MoveClassification::Book) {
             continue;
         }
+        // Win-proportion loss: the share of win probability this move
+        // threw away (0..1). This is the loss that matters — chess.com's
+        // accuracy is win-proportion based, and so is this.
+        let wpa_loss =
+            ((win_percent(ply.eval_before_cp) - win_percent(ply.eval_after_cp)) / 100.0).max(0.0);
         if ply.color == "w" {
-            losses_w.push(ply.cp_loss);
+            losses_w.push(wpa_loss);
         } else {
-            losses_b.push(ply.cp_loss);
+            losses_b.push(wpa_loss);
         }
     }
-    let accuracy = |losses: &[i32]| -> Option<f64> {
+    let accuracy = |losses: &[f64]| -> Option<f64> {
         if losses.is_empty() {
             return None;
         }
-        Some(
-            losses
-                .iter()
-                .map(|&loss| accuracy_percent(loss))
-                .sum::<f64>()
-                / losses.len() as f64,
-        )
+        Some(wpa_accuracy_percent(
+            losses.iter().sum::<f64>() / losses.len() as f64,
+        ))
     };
+
+    // Key moments: the judged moves that swung the game, biggest swing
+    // first. Win-probability swing (not raw centipawns) is what makes a
+    // moment decisive: a 300cp slip from a locked +0.1 is noise; a 60cp
+    // slip from 80% to 25% is the game.
+    let mut key_moments: Vec<KeyMoment> = plies
+        .iter()
+        .filter_map(|ply| {
+            let classification = match ply.classification {
+                Some(c)
+                    if matches!(
+                        c,
+                        MoveClassification::Inaccuracy
+                            | MoveClassification::Mistake
+                            | MoveClassification::Blunder
+                            | MoveClassification::Brilliant
+                    ) =>
+                c,
+                _ => return None,
+            };
+            let win_swing_pct = win_percent(ply.eval_after_cp) - win_percent(ply.eval_before_cp);
+            if win_swing_pct.abs() < KEY_MOMENT_MIN_SWING_PCT
+                && classification != MoveClassification::Brilliant
+            {
+                return None;
+            }
+            Some(KeyMoment {
+                ply: ply.ply,
+                san: ply.san.clone(),
+                classification,
+                win_swing_pct,
+            })
+        })
+        .collect();
+    key_moments.sort_by(|a, b| {
+        b.win_swing_pct
+            .abs()
+            .partial_cmp(&a.win_swing_pct.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.ply.cmp(&b.ply))
+    });
+    key_moments.truncate(KEY_MOMENT_MAX);
+
+    // The "left theory" moment: the first move played out of book from a
+    // position the book covers. Positions outside the book entirely are not
+    // deviations — nothing was being followed there.
+    let theory_deviation_ply = plies.iter().find_map(|ply| {
+        let out_of_book = ply.classification != Some(MoveClassification::Book);
+        let was_theory = super::book::is_book_position(&fens[(ply.ply - 1) as usize]);
+        (out_of_book && was_theory).then_some(ply.ply)
+    });
 
     GameAnalysis {
         engine_info: engine_info.to_string(),
@@ -388,6 +533,8 @@ pub fn build_analysis(
         accuracy_black: accuracy(&losses_b),
         counts_white,
         counts_black,
+        key_moments,
+        theory_deviation_ply,
     }
 }
 
@@ -401,6 +548,7 @@ mod tests {
             best_san: None,
             best_score_cp: score,
             depth: 10,
+            second_best_margin_cp: None,
         }
     }
 
@@ -456,6 +604,7 @@ mod tests {
                 best_san: Some("d4".into()),
                 best_score_cp: 50,
                 depth: 10,
+                second_best_margin_cp: None,
             },
             ev("x", 251),
             ev("x", 0),
@@ -518,6 +667,7 @@ mod tests {
                 best_san: Some("Qxf7#".into()),
                 best_score_cp: 9001,
                 depth: 10,
+                second_best_margin_cp: None,
             },
             ev("x", -30),
             ev("x", 0),
@@ -546,9 +696,10 @@ mod tests {
     #[test]
     fn brilliant_classification_via_sacrifice() {
         // White plays a quiet best move (Nf3); black then captures the
-        // knight on e4 — a full piece, well past the 150cp sacrifice bar.
-        // The scripted evals say the sacrifice is sound (black never gets
-        // above even). The two-ply material window needs the opponent's
+        // knight on e4 — a full piece, well past the 300cp sacrifice bar.
+        // The scripted evals say the sacrifice leaves White a soundness
+        // cushion, and the scripted second-best margin says the sacrifice
+        // was necessary. The two-ply material window needs the opponent's
         // reply, so the game has a second move after the sacrifice.
         let moves = vec![
             AnalyzedMove { uci: "g1f3".into(), san: "Nf3".into() },
@@ -571,8 +722,11 @@ mod tests {
                 best_san: Some("Nf3".into()),
                 best_score_cp: 20,
                 depth: 10,
+                // The sacrifice was necessary: the second-best move trails
+                // by well past the 100cp necessity margin.
+                second_best_margin_cp: Some(150),
             },
-            ev("x", -20), // the opponent's best stays at most even: the sac is "sound"
+            ev("x", -30), // black's best reply still leaves White 30cp ahead: sound
             ev("x", 5),
         ];
         let analysis = build_analysis(&moves, &fens, &evals, "test");
@@ -585,6 +739,58 @@ mod tests {
         let explanation = analysis.plies[0].explanation.as_deref().unwrap_or("");
         assert!(explanation.contains("sound sacrifice"), "{explanation}");
         assert!(explanation.contains("Nf3"), "{explanation}");
+    }
+
+    #[test]
+    fn brilliant_requires_necessity_and_soundness() {
+        // Same piece sacrifice as the brilliant test, but the alternatives:
+        // (a) a second-best move within the 100cp necessity margin — the
+        //     sacrifice was a preference, so Best; (b) no second-best search
+        //     at all — necessity cannot be shown, so Best; (c) the sacrifice
+        //     only EQUALISES after the opponent's best reply — no soundness
+        //     cushion, so Best.
+        let moves = vec![
+            AnalyzedMove { uci: "g1f3".into(), san: "Nf3".into() },
+            AnalyzedMove { uci: "d5e4".into(), san: "dxe4".into() },
+        ];
+        let fens = vec![
+            "rnbqkbnr/pp3ppp/8/3p4/4N3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2".into(),
+            "rnbqkbnr/pp3ppp/8/3p4/4N3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2".into(),
+            "rnbqkbnr/pp3ppp/8/8/3p4/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3".into(),
+        ];
+        let with_margin = |margin: Option<i32>, reply_score: i32| vec![
+            PositionEvaluation {
+                best_uci: "g1f3".into(),
+                best_san: Some("Nf3".into()),
+                best_score_cp: 20,
+                depth: 10,
+                second_best_margin_cp: margin,
+            },
+            ev("x", reply_score),
+            ev("x", 5),
+        ];
+
+        // A safe alternative sits 50cp behind the sacrifice: not necessary.
+        let analysis = build_analysis(&moves, &fens, &with_margin(Some(50), -30), "test");
+        assert_eq!(analysis.plies[0].classification, Some(MoveClassification::Best));
+
+        // The second-best search never ran (e.g. served from the position
+        // cache): necessity cannot be demonstrated.
+        let analysis = build_analysis(&moves, &fens, &with_margin(None, -30), "test");
+        assert_eq!(analysis.plies[0].classification, Some(MoveClassification::Best));
+
+        // Necessary and material-wise a real sacrifice, but the sacrifice
+        // only equalises after best play: no soundness cushion.
+        let analysis = build_analysis(&moves, &fens, &with_margin(Some(150), 0), "test");
+        assert_eq!(analysis.plies[0].classification, Some(MoveClassification::Best));
+
+        // Sanity: the same fixture with margin >= 100, a cushion, IS
+        // brilliant — the three failures above are each load-bearing.
+        let analysis = build_analysis(&moves, &fens, &with_margin(Some(100), -20), "test");
+        assert_eq!(
+            analysis.plies[0].classification,
+            Some(MoveClassification::Brilliant)
+        );
     }
 
     #[test]
@@ -607,6 +813,7 @@ mod tests {
                 best_san: Some("Nf3".into()),
                 best_score_cp: 20,
                 depth: 10,
+                second_best_margin_cp: Some(150),
             },
             ev("x", 30), // the pawn grab leaves the opponent slightly better
             ev("x", 5),
@@ -629,12 +836,14 @@ mod tests {
                 best_san: Some("e4".into()),
                 best_score_cp: 30,
                 depth: 10,
+                second_best_margin_cp: None,
             },
             PositionEvaluation {
                 best_uci: "e7e5".into(),
                 best_san: Some("e5".into()),
                 best_score_cp: 25,
                 depth: 10,
+                second_best_margin_cp: None,
             },
             ev("x", 25),
         ];
@@ -646,6 +855,121 @@ mod tests {
         assert!(!explanation.contains("slip away"), "{explanation}");
         assert!(!explanation.contains("too costly"), "{explanation}");
         assert!(!explanation.contains("gave material away"), "{explanation}");
+    }
+
+    #[test]
+    fn key_moments_rank_by_win_swing_not_centipawns() {
+        // One eval chain per position: evals[i+1] is the position after
+        // move i. White opens with a 20cp slip from equality (Excellent —
+        // noise, never a candidate); Black then blunders from a +20cp
+        // position into -400cp down. The blunder's win-probability swing
+        // (~25 points) is what makes it THE key moment.
+        let moves = vec![
+            AnalyzedMove { uci: "a2a3".into(), san: "a3".into() },
+            AnalyzedMove { uci: "b2b3".into(), san: "b3".into() },
+        ];
+        let fens = vec![
+            "f0 w - - 0 1".into(),
+            "f1 b - - 0 1".into(),
+            "f2 w - - 0 1".into(),
+        ];
+        let evals = vec![
+            ev("x", 0),   // equal before White's move
+            ev("x", 20),  // after a3: Black stands +20 (White lost 20cp)
+            ev("x", 400), // after b3: White is +400 (Black's blunder)
+        ];
+        let analysis = build_analysis(&moves, &fens, &evals, "test");
+        assert_eq!(
+            analysis.plies[0].classification,
+            Some(MoveClassification::Excellent)
+        );
+        assert_eq!(
+            analysis.plies[1].classification,
+            Some(MoveClassification::Blunder)
+        );
+        let moments = &analysis.key_moments;
+        assert_eq!(moments.len(), 1, "the 20cp slip is noise: {moments:?}");
+        assert_eq!(moments[0].ply, 2);
+        assert_eq!(moments[0].classification, MoveClassification::Blunder);
+        assert!(moments[0].win_swing_pct < -20.0, "{:?}", moments[0]);
+    }
+
+    #[test]
+    fn key_moments_need_a_swing_not_just_a_label() {
+        // White throws a +400 game away (-350 after the move): a blunder AND
+        // a ~55-point win swing — the game's key moment. Black's reply is an
+        // Inaccuracy (71cp loss, past the classification band) but from a
+        // commanding position its win swing is under the 5-point noise floor,
+        // so a labelled move still stays off the list.
+        let moves = vec![
+            AnalyzedMove { uci: "a2a3".into(), san: "a3".into() },
+            AnalyzedMove { uci: "b2b3".into(), san: "b3".into() },
+        ];
+        let fens = vec![
+            "f0 w - - 0 1".into(),
+            "f1 b - - 0 1".into(),
+            "f2 w - - 0 1".into(),
+        ];
+        let evals = vec![
+            ev("x", 400),  // White is winning before move 1
+            ev("x", 350),  // after a3 (-350 for White): Black stands +350
+            ev("x", -279), // after b3: Black lost 71cp, still +279
+        ];
+        let analysis = build_analysis(&moves, &fens, &evals, "test");
+        assert_eq!(
+            analysis.plies[0].classification,
+            Some(MoveClassification::Blunder)
+        );
+        assert_eq!(
+            analysis.plies[1].classification,
+            Some(MoveClassification::Inaccuracy)
+        );
+        assert_eq!(analysis.key_moments.len(), 1);
+        assert_eq!(analysis.key_moments[0].ply, 1);
+        assert_eq!(
+            analysis.key_moments[0].classification,
+            MoveClassification::Blunder
+        );
+        assert!(analysis.key_moments[0].win_swing_pct < -40.0);
+    }
+
+    #[test]
+    fn theory_deviation_is_the_first_move_out_of_book() {
+        // 1.e4 e5 are book; 2.g4 is played from a theory position but is not
+        // a book move: the deviation is ply 3. Real start-position FENs so
+        // the book's position keys match.
+        let moves = vec![
+            AnalyzedMove { uci: "e2e4".into(), san: "e4".into() },
+            AnalyzedMove { uci: "e7e5".into(), san: "e5".into() },
+            AnalyzedMove { uci: "g2g4".into(), san: "g4".into() },
+        ];
+        let fens = vec![
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".into(),
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1".into(),
+            "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2".into(),
+            "rnbqkbnr/pppp1ppp/8/4p3/4P3/6P1/PPPPP2P/RNBQKBNR b KQkq - 0 2".into(),
+        ];
+        let evals = vec![
+            ev("x", 20),
+            ev("x", 20),
+            ev("x", 50),
+            ev("x", 400),
+        ];
+        let analysis = build_analysis(&moves, &fens, &evals, "test");
+        assert_eq!(
+            analysis.plies[0].classification,
+            Some(MoveClassification::Book)
+        );
+        assert_eq!(analysis.theory_deviation_ply, Some(3));
+    }
+
+    #[test]
+    fn no_deviation_when_the_game_never_reaches_theory() {
+        // Fake positions the book has never seen: nothing is a deviation.
+        let (moves, fens) = scripted_moves();
+        let evals = vec![ev("x", 20), ev("x", 20), ev("x", 5)];
+        let analysis = build_analysis(&moves, &fens, &evals, "test");
+        assert_eq!(analysis.theory_deviation_ply, None);
     }
 
     #[test]
